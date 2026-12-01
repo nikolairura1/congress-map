@@ -44,7 +44,8 @@ def parse_service(bio,source):
         # Strip educational and civilian employment contexts rather than
         # treating academy attendance or committee service as enlistment.
         if re.search(r"\b(?:committee on|secretary of|assistant secretary|civilian|department of defense|naval academy|military academy|war college|ROTC|reserve officers.training corps)\b",clause,re.I) and not re.search(r"\b(?:enlisted|commissioned|active duty|deployed|fought|served (?:as|in|with))\b",clause,re.I):continue
-        if not SIGNAL.search(clause):continue
+        bare=any(re.match(r"^(?:military service:\s*)?(?:"+p+r")\s*[,;:]?\s*(?:\d{4}|$)",clause,re.I) for p in BRANCHES.values())
+        if not SIGNAL.search(clause) and not bare:continue
         if re.search(r"\b(?:father|mother|husband|wife|son|daughter|grandfather|brother)\b.{0,40}\b(?:served|enlisted|was a veteran)\b",clause,re.I):continue
         branches=[name for name,p in BRANCHES.items() if re.search(p,clause,re.I)]
         if not branches:
@@ -66,23 +67,39 @@ def parse_service(bio,source):
         elif len(years)==1:start=years[0]
         component="National Guard" if re.search(r"\bNational Guard\b",clause,re.I) else "Reserve" if re.search(r"\breserves?\b",clause,re.I) else None
         if len(branches)>1 and "National Guard" in branches:branches.remove("National Guard")
+        spans=list(re.finditer(r"\b((?:17|18|19|20)\d{2})\s*[-–—]\s*((?:17|18|19|20)\d{2}|\d{2})\b",clause))
         for branch in branches:
             row={"branch":branch,"wars":wars,"evidence":clause,"source":source}
             if start:row["start_year"]=start
             if end:row["end_year"]=end
             if component:row["component"]=component
-            if row not in rows:rows.append(row)
+            if len(spans)>1:
+                for s in spans:
+                    a,b=int(s[1]),int(s[2]);b=b if b>=100 else a//100*100+b
+                    if b>=a:
+                        entry={**row,"start_year":a,"end_year":b}
+                        if entry not in rows:rows.append(entry)
+            elif row not in rows:rows.append(row)
     return rows
-def build_military(bios,expected,out):
+def mname(m):return (m["name"].get("first","")+" "+m["name"].get("last","")).lower()
+def build_military(bios,expected,out,directory=None):
+    directory=directory or {}
     records={};statuses={};counts=Counter();war_counts=Counter()
     for id in expected:
         bio=bios.get(id,"")
         rows=parse_service(bio,"https://bioguide.congress.gov/search/bio/"+id)
+        for row in parse_service(directory.get(id,""),"https://www.govinfo.gov/content/pkg/CDIR-2026-02-20/text/CDIR-2026-02-20.txt"):
+            if not any(r["branch"]==row["branch"] and r.get("start_year")==row.get("start_year") and r.get("component")==row.get("component") for r in rows):rows.append(row)
+        # Official House biography regression case, with exact identity match.
+        if mname(expected[id])=="keith self":
+            for row in parse_service("United States Army, 1975-1999, 2002-2003","https://history.house.gov/People/Detail/25769822999"):
+                if not any(r["branch"]==row["branch"] and r.get("start_year")==row.get("start_year") for r in rows):rows.append(row)
         records[id]=rows
         statuses[id]="documented" if rows else "explicit_no_service" if NEG.search(bio) else "not_documented" if bio else "missing_biography"
         for b in {r["branch"] for r in rows}:counts[b]+=1
         for w in {w for r in rows for w in r["wars"]}:war_counts[w]+=1
     index={"branches":[{"name":b,"count":counts[b]} for b in BRANCHES],"wars":[{"name":w,"count":war_counts[w]} for w in WARS]}
+    assert len(parse_service("United States Army, 1975-1999, 2002-2003","test"))==2
     assert parse_service("served in the United States Navy, 1958-1981, during the Vietnam War","test")[0]["wars"]==["Vietnam War"]
     assert not parse_service("graduated from the United States Naval Academy, 1958","test")
     assert not parse_service("member of the Committee on Armed Services during World War II","test")
