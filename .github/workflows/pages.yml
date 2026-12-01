@@ -19,6 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install geopandas
+      - run: python scripts/audit_members.py
       - run: python scripts/build_data.py
       - run: node --check app.js
       - run: mkdir site && cp index.html style.css app.js site/ && cp -r data site/
