@@ -58,7 +58,7 @@ def level(e):
     s=e["school"].lower()
     d=re.sub(r"[^a-z]","",e.get("degree","").lower())
     if re.search(r"high school|secondary school|grammar school|preparatory school",s):return "secondary"
-    if d in ("jd","llb","llm","lld") or re.search(r"law school|school of law|college of law|law center",s):return "law"
+    if d in ("jd","llb","llm","lld") or re.search(r"law school|school of law|college of law|law center|law department",s):return "law"
     if d in ("md","do","dds","dmd") or re.search(r"medical school|school of medicine|college of medicine|dental school",s):return "medicine"
     if d.startswith("b") or d in ("aa","as","ad","ab"):return "undergraduate"
     if d.startswith("m") or d in ("phd","scd") or re.search(r"graduate school|business school|divinity school",s):return "graduate"
@@ -71,6 +71,76 @@ KNOWN.update({norm(v):v for v in PARENTS.values()})
 KNOWN.update({norm(v):v for v in T14})
 KNOWN.update({norm(v):v for v in aliases.values()})
 SHORT={"harvard":"Harvard University","yale":"Yale University","princeton":"Princeton University","columbia university":"Columbia University","penn state":"Pennsylvania State University","lsu":"Louisiana State University","texas a&m":"Texas A&M University","university of north carolina at chapel hill":"University of North Carolina","university of michigan at ann arbor":"University of Michigan","university of illinois at urbana-champaign":"University of Illinois","university of wisconsin at madison":"University of Wisconsin","university of nebraska at lincoln":"University of Nebraska","university of tennessee at knoxville":"University of Tennessee","university of missouri at columbia":"University of Missouri","university of colorado at boulder":"University of Colorado","rutgers college":"Rutgers University","brown college":"Brown University"}
+
+# Location qualifiers are stripped only for known institution/city pairs.
+# Avoid combining independent campuses or unrelated namesakes.
+CITY_ALIASES={
+"William & Mary":["Williamsburg"],"University of Pennsylvania":["Philadelphia"],
+"Dartmouth College":["Hanover"],"Harvard University":["Cambridge"],
+"Yale University":["New Haven"],"Princeton University":["Princeton"],
+"Columbia University":["New York","New York City"],"Cornell University":["Ithaca"],
+"University of Virginia":["Charlottesville"],"Ohio State University":["Columbus"],
+"University of Michigan":["Ann Arbor"],"University of Mississippi":["Oxford"],
+"University of Arkansas":["Fayetteville"],"University of Alabama":["Tuscaloosa"],
+"University of Georgia":["Athens"],"University of Florida":["Gainesville"],
+"University of Kentucky":["Lexington"],"University of Tennessee":["Knoxville"],
+"University of Wisconsin":["Madison"],"University of Illinois":["Urbana","Champaign","Urbana-Champaign"],
+"University of Missouri":["Columbia"],"University of Nebraska":["Lincoln"],
+"University of Texas at Austin":["Austin"],"University of North Carolina":["Chapel Hill"],
+"University of California, Berkeley":["Berkeley"],"University of California, Los Angeles":["Los Angeles"],
+"University of Chicago":["Chicago"],"Northwestern University":["Evanston"],
+"Brown University":["Providence"],"Duke University":["Durham"],
+"Stanford University":["Palo Alto","Stanford"],"Georgetown University":["Washington"],
+"New York University":["New York","New York City"],"University of Denver":["Denver"],
+"George Washington University":["Washington"],"University of Louisville":["Louisville"],
+"Vanderbilt University":["Nashville"],"Louisiana State University":["Baton Rouge"],
+"University of South Carolina":["Columbia"],"University of Oklahoma":["Norman"],
+"University of Kansas":["Lawrence"],"University of Iowa":["Iowa City"],
+"Indiana University":["Bloomington"],"University of Minnesota":["Minneapolis"],
+"University of Maryland":["College Park"],"University of Washington":["Seattle"],
+"University of Oregon":["Eugene"],"University of Colorado":["Boulder"],
+"University of Arizona":["Tucson"],"University of Utah":["Salt Lake City"],
+"University of Pittsburgh":["Pittsburgh"],"University of Cincinnati":["Cincinnati"],
+"Boston University":["Boston"],"Boston College":["Chestnut Hill"],
+"Brigham Young University":["Provo"],"Michigan State University":["East Lansing"],
+"Texas A&M University":["College Station"],"Pennsylvania State University":["State College","University Park"],
+}
+SHORT.update({
+"william and mary":"William & Mary","william & mary":"William & Mary",
+"william and mary college":"William & Mary","william & mary college":"William & Mary",
+"college of william and mary":"William & Mary","college of william & mary":"William & Mary",
+"dartmouth medical school":"Dartmouth College","dartmouth college medical school":"Dartmouth College",
+"geisel school of medicine":"Dartmouth College","dartmouth":"Dartmouth College",
+"university of pennsylvania law school":"University of Pennsylvania",
+"pennsylvania university":"University of Pennsylvania","university of pennsylvania medical school":"University of Pennsylvania",
+"university of the state of pennsylvania":"University of Pennsylvania",
+"college of philadelphia":"University of Pennsylvania",
+"ole miss":"University of Mississippi","ohio state":"Ohio State University",
+"the ohio state university":"Ohio State University","george washington university law school":"George Washington University",
+"columbian college in washington":"George Washington University","columbian university":"George Washington University",
+"trinity college in durham":"Duke University","university of north carolina school of law":"University of North Carolina",
+"university of virginia law department":"University of Virginia","medical college of virginia":"Virginia Commonwealth University",
+"university of vermont and state agricultural college":"University of Vermont",
+"agricultural and mechanical college of texas":"Texas A&M University",
+"agricultural and mechanical college of alabama":"Auburn University",
+"alabama polytechnic institute":"Auburn University",
+"louisiana state university and agricultural and mechanical college":"Louisiana State University",
+"university of california at berkeley":"University of California, Berkeley",
+"university of california at los angeles":"University of California, Los Angeles",
+})
+for university,cities in CITY_ALIASES.items():
+    bases={norm(university)}|{a for a,v in SHORT.items() if v==university}|{a for a,v in PARENTS.items() if v==university}
+    for base in bases:
+        for city in cities:
+            for sep in (" in "," at ",", "," "):
+                SHORT[base+sep+norm(city)]=university
+KNOWN.update({norm(v):v for v in SHORT.values()})
+def canonical_key(s):
+    k=norm(s).replace("’","'")
+    k=re.sub(r"^the\s+","",k)
+    k=re.sub(r"\buniv\.?\s+","university ",k)
+    return k
+
 def clean_school(s):
     s=re.sub(r"\s+"," ",s).strip(" ,.;")
     s=re.sub(r"\s+(?:in\s+|from\s+)?(?:17|18|19|20)\d{2}.*$","",s)
@@ -78,8 +148,11 @@ def clean_school(s):
     return s.strip(" ,.;")
 def identity(s):
     s=clean_school(s)
-    k=norm(s)
+    k=canonical_key(s)
     if k in SHORT:return SHORT[k]
+    # A location-qualified known school can still contain a professional subdivision.
+    for alias,name in sorted(SHORT.items(),key=lambda x:-len(x[0])):
+        if k.startswith(alias+" ") and re.match(r"^(?:law department|law school|medical school|school of|college of|department of|graduate school|business school)\b",k[len(alias):].strip()):return name
     if k in ("columbia college","king\x27s college","kings college"):
         # Unqualified names may refer to other colleges; do not guess.
         return s
@@ -111,6 +184,7 @@ def subdivision(e):
        (r"\bschool of education\b|\bteachers college\b","School of Education"),
        (r"\bschool of engineering\b|\bcollege of engineering\b","School of Engineering")]:
         if re.search(pattern,k):return label
+    if re.search(r"geisel school of medicine",k):return "Medical School"
     if e["level"]=="law":return "Law School"
     if e["level"]=="medicine":return "Medical / Dental studies"
     if e["level"]=="graduate":return "Graduate studies"
@@ -138,7 +212,7 @@ def supplement(id,rows):
     return rows
 
 def named(s):
-    return bool(re.search(SCHOOL,s,re.I) and re.search(r"[A-Z][a-z]",s) and not re.fullmatch(r"(?:public|private|common|district|local|country|rural|high|grammar|elementary|secondary|preparatory|law|medical|business|normal) schools?",s,re.I))
+    return bool((canonical_key(s) in SHORT or re.search(SCHOOL,s,re.I)) and re.search(r"[A-Z][a-z]",s) and not re.fullmatch(r"(?:public|private|common|district|local|country|rural|high|grammar|elementary|secondary|preparatory|law|medical|business|normal) schools?",s,re.I))
 def parse(bio):
     result=[]
     seen=set()
@@ -414,6 +488,9 @@ def main():
     coverage["education_status_counts"]=dict(Counter(statuses[id]["status"] for id in coverage["matched"]+coverage["unmatched"]))
     coverage["unresolved"]=[{"id":id,"name":expected[id]["name"],"status":statuses[id]["status"]} for id in coverage["matched"]+coverage["unmatched"] if statuses[id]["status"] not in ("college_documented","no_college_documented")]
     (OUT/"119th-coverage.json").write_text(json.dumps(coverage,indent=2))
+    for sample,want in {"William & Mary":"William & Mary","William and Mary College in Williamsburg":"William & Mary","Dartmouth Medical School":"Dartmouth College","University of Pennsylvania in Philadelphia":"University of Pennsylvania","University of Virginia at Charlottesville":"University of Virginia"}.items():
+        assert identity(sample)==want,(sample,identity(sample),want)
+    assert level({"school":"Dartmouth Medical School"})=="medicine"
     add_logos(institutions)
     from urllib.parse import quote
     for key,filename in {"columbia university":"ColumbiaSeal.png","university of virginia":"University of Virginia seal.svg","university of arkansas":"University of Arkansas seal.svg","university of mississippi":"University of Mississippi Full Logo.svg"}.items():
