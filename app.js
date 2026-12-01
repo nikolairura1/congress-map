@@ -87,7 +87,7 @@ function affiliation(e,date){
  return year&&year<Number(date.slice(0,4));
 }
 function schoolMatch(x,date){
- if(selectedEntry?.military){return (military[x.m.id.bioguide]||[]).some(e=>{const year=Number(date.slice(0,4));if(e.start_year?e.start_year>=year:date<"2026-02-20")return false;const f=selectedEntry.military;return f==="all"||f==="us"&&e.branch.startsWith("United States ")&&e.branch!=="United States Merchant Marine"||f==="branch"&&e.branch===selectedEntry.branch||f==="war"&&(e.wars||[]).includes(selectedEntry.war)&&(!selectedEntry.branch||e.branch===selectedEntry.branch)||f==="reserveBranch"&&e.component==="Reserve"&&e.branch===selectedEntry.branch||f==="component"&&(e.component===selectedEntry.component||e.branch===selectedEntry.component);});}
+ if(selectedEntry?.military){return (military[x.m.id.bioguide]||[]).some(e=>{const year=Number(date.slice(0,4));if(e.start_year?e.start_year>=year:date<"2026-02-20")return false;const f=selectedEntry.military;return f==="all"||f==="us"&&((e.branch.startsWith("United States ")&&e.branch!=="United States Merchant Marine")||["National Guard","Union Army"].includes(e.branch))||f==="confederate"&&["Confederate States Army","Confederate States Navy"].includes(e.branch)||f==="branch"&&e.branch===selectedEntry.branch||f==="war"&&(e.wars||[]).includes(selectedEntry.war)&&(!selectedEntry.branch||e.branch===selectedEntry.branch)||f==="reserveBranch"&&e.component==="Reserve"&&e.branch===selectedEntry.branch||f==="component"&&(e.component===selectedEntry.component||e.branch===selectedEntry.component);});}
  return (education[x.m.id.bioguide]||[]).some(e=>{
  if(!selectedEntry||!affiliation(e,date))return false;
  const key=keyOf(e.institution);
@@ -145,20 +145,42 @@ function searchEntries(){
  if(!q)return [];
  const entries=[], used=new Set();
  const matches=terms=>terms.some(t=>searchNorm(t).includes(q));
- const all=matches(["Military service","Veterans","All military institutions","Armed forces"]);
- const us=matches(["United States Armed Forces","US military","Military service","Armed forces"]);
- if(all)entries.push({military:"all",label:"Military service — all documented branches",depth:0});
- if(us)entries.push({military:"us",label:"United States Armed Forces — all branches",depth:0});
- const alias={"United States Army":["army","us army"],"United States Navy":["navy","us navy"],"United States Marine Corps":["marines","usmc"],"United States Air Force":["air force","usaf"],"United States Coast Guard":["coast guard","uscg"],"United States Space Force":["space force","ussf"]};
- for(const b of militaryIndex.branches){
-   if(!all&&!us&&!matches([b.name,...(alias[b.name]||[])]))continue;
-   if(us&&!all&&!b.name.startsWith("United States "))continue;
-   entries.push({military:"branch",branch:b.name,label:b.name,logo:branchLogo(b.name),symbol:"⚔",depth:all||us?1:0});
+ const all=matches(["Military Service — All branches","Veterans","All military institutions","Armed forces"]);
+ const us=matches(["United States Military","United States Armed Forces","US military","US armed forces"]);
+ const conf=matches(["Confederate Military","Confederate States military","Confederacy","CSA","CSN"]);
+ const reserveQuery=matches(["reserve","reserves","military reserves"]) && q.length>=3;
+ const branchTree=[
+   ["United States Army","Army",["us army"],true],
+   ["United States Navy","Navy",["us navy"],true],
+   ["United States Marine Corps","Marine Corps",["marines","usmc"],true],
+   ["United States Air Force","Air Force",["usaf"],true],
+   ["United States Coast Guard","Coast Guard",["uscg"],true],
+   ["United States Space Force","Space Force",["ussf"],false],
+   ["National Guard","National Guard",["guard"],false]
+ ];
+ const militaryRows=[];
+ const branchEntry=(branch,label,depth)=>({military:"branch",branch,label,depth,logo:branchLogo(branch),symbol:"⚔"});
+ if(all)militaryRows.push({military:"all",label:"Military Service — All branches",depth:0,symbol:"⚔"});
+ const showUS=all||us||reserveQuery||branchTree.some(([branch,label,aliases,reserve])=>matches([branch,label,...aliases,...(reserve?[label+" Reserve",label+" Reserves"]:[])]));
+ if(showUS){
+   const depth=all?1:0;
+   militaryRows.push({military:"us",label:"United States Military",depth,symbol:"⚔"});
+   for(const [branch,label,aliases,reserve] of branchTree){
+     if(!(all||us||matches([branch,label,...aliases,...(reserve?[label+" Reserve",label+" Reserves"]:[])])||(reserve&&reserveQuery)))continue;
+     militaryRows.push(branch==="National Guard"?{military:"component",component:"National Guard",label,depth:depth+1,logo:branchLogo(branch),symbol:"⚔"}:branchEntry(branch,label,depth+1));
+     if(reserve)militaryRows.push({military:"reserveBranch",branch,label:label+" Reserve",depth:depth+2,logo:branchLogo(branch+" Reserve"),symbol:"⚔"});
+   }
  }
- for(const component of ["National Guard","Reserve"]){
-   if(all||matches([component,component==="Reserve"?"military reserves":"army national guard"]))entries.push({military:"component",component,label:component,logo:branchLogo(component),depth:all?1:0});
-   if(component==="Reserve"&&(all||matches(["reserve","reserves","military reserves"])))for(const branch of Object.keys(branchSeals).filter(b=>b.endsWith(" Reserve"))){entries.push({military:"reserveBranch",branch:branch.replace(/ Reserve$/,""),label:branch,logo:branchLogo(branch),depth:1});}
+ const confBranches=[["Confederate States Army","Confederate Army"],["Confederate States Navy","Confederate Navy"]];
+ if(all||conf||confBranches.some(([branch,label])=>matches([branch,label]))){
+   const depth=all?1:0;
+   militaryRows.push({military:"confederate",label:"Confederate Military",depth,logo:branchLogo("Confederate States Army"),symbol:"⚔"});
+   for(const [branch,label] of confBranches)militaryRows.push(branchEntry(branch,label,depth+1));
  }
+ const otherBranches=[["Continental Army","Continental Army"],["Union Army","Union Army"],["State militia","State militia"],["United States Merchant Marine","Merchant Marine"]];
+ const other=otherBranches.filter(([branch,label])=>all||matches([branch,label]));
+ if(other.length)for(const [branch,label] of other)militaryRows.push(branchEntry(branch,label,all?1:0));
+ entries.push(...militaryRows);
  const warAliases={"World War I":["wwi","ww1","first world war"],"World War II":["wwii","ww2","second world war"],"American Civil War":["civil war"],"American Revolutionary War":["revolutionary war"],"Mexican–American War":["mexican war"]};
  for(const w of militaryIndex.wars){
    if(matches([w.name,...(warAliases[w.name]||[])]))entries.push({military:"war",war:w.name,label:w.name+" — documented service",symbol:warIcons[w.name]||"⚔",depth:0});
@@ -199,7 +221,7 @@ function updateSchoolList(){
  el.hidden=!$("school-input").value.trim();
  for(const entry of rows){
    const btn=document.createElement("button");btn.type="button";btn.className="school-result";btn.style.paddingLeft=(12+entry.depth*22)+"px";
-   if(entry.logo){const img=document.createElement("img");img.src=entry.logo;img.alt="";img.onerror=()=>img.remove();btn.append(img);}
+   if(entry.logo){const img=document.createElement("img");img.src=entry.logo;img.alt="";img.onerror=()=>{img.remove();if(entry.symbol)militaryIcon(btn,entry.symbol);};btn.append(img);}
    if(!entry.logo&&entry.symbol)militaryIcon(btn,entry.symbol);
    const text=document.createElement("span");text.textContent=entry.depth&&entry.subdivision?entry.subdivision:entry.label;btn.append(text);
    btn.onclick=()=>selectEntry(entry);el.append(btn);
