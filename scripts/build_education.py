@@ -599,6 +599,8 @@ def main():
             expected[m["id"]["bioguide"]]=m
     directory,coverage=current_directory(expected)
     bios=refresh_missing(bios,expected)
+    from build_military import build_military
+    build_military(bios,expected,OUT)
     statuses={}
     cohort=coverage["matched"]+coverage["unmatched"]
     unresolved=[id for id in cohort if education_status(bios.get(id,""),supplement(id,merge_rows(parse(bios.get(id,"")),directory_rows(directory.get(id,"")))))["status"] not in ("college_documented","no_college_documented")]
