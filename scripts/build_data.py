@@ -1,0 +1,33 @@
+"""Prepare static congressional boundaries. Run from repository root."""
+import json, pathlib, subprocess, tempfile, re
+from collections import defaultdict
+import geopandas as gpd
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+OUT = ROOT / "data"
+OUT.mkdir(exist_ok=True)
+SOURCE = "https://github.com/JeffreyBLewis/congressional-district-boundaries.git"
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run(["git","clone","--depth","1",SOURCE,tmp],check=True)
+    plans = defaultdict(list)
+    paths = sorted((pathlib.Path(tmp)/"GeoJson").glob("*.geojson"))
+    for path in paths:
+        if not re.search(r"\d_to_\d+\.geojson$",path.name): continue
+        frame = gpd.read_file(path).to_crs("EPSG:4326")
+        frame.geometry = frame.geometry.simplify(0.002, preserve_topology=True)
+        for feature in json.loads(frame.to_json())["features"]:
+            p = {k.lower():v for k,v in feature["properties"].items()}
+            start,end = int(p["startcong"]),int(p["endcong"])
+            state = p.get("statename")
+            district = int(p["district"])
+            if not state or district < 0: continue
+            feature["properties"] = {"state":state,"district":district}
+            for congress in range(start,end+1):
+                plans[congress].append(feature)
+    missing = set(range(1,120))-set(plans)
+    if missing: raise ValueError(f"Missing congresses: {sorted(missing)}")
+    for congress, features in plans.items():
+        (OUT/f"congress-{congress}.json").write_text(json.dumps({"type":"FeatureCollection","features":features},separators=(",",":")))
+    (OUT/"UCLA-LICENSE.txt").write_bytes((pathlib.Path(tmp)/"LICENSE").read_bytes())
+    (OUT/"manifest.json").write_text(json.dumps({"congresses":sorted(plans),"features":{k:len(v) for k,v in plans.items()}},indent=2))
+print("Prepared",len(plans),"Congresses")
