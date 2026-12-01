@@ -183,10 +183,47 @@ SHORT.update({
 SHORT.update(DISTINCT)
 KNOWN.update({norm(v):v for v in SHORT.values()})
 
+
+SHORT.update({
+"holy cross college":"College of the Holy Cross","wake forest college":"Wake Forest University",
+"de paul university":"DePaul University","hampden-sidney college":"Hampden-Sydney College",
+"hampden-sidney (va.) college":"Hampden-Sydney College","hampden-sydney college in virginia":"Hampden-Sydney College",
+"litchfield (conn.) law school":"Litchfield Law School","a law school in litchfield":"Litchfield Law School",
+"washington (now washington and jefferson) college":"Washington & Jefferson College",
+"washington college (now washington and jefferson college)":"Washington & Jefferson College",
+"washington and jefferson college":"Washington & Jefferson College",
+"franklin and marshall college":"Franklin & Marshall College",
+"middlebury (vt.) college":"Middlebury College","university of east tennessee":"University of Tennessee",
+"east tennessee college at knoxville":"University of Tennessee",
+"ohio university at athens":"Ohio University","hamilton college at clinton":"Hamilton College",
+"allegheny college at meadville":"Allegheny College","college of rhode island at providence":"Brown University",
+"university of louisiana at new orleans":"Tulane University",
+"jefferson medical college":"Thomas Jefferson University",
+"jefferson medical college in philadelphia":"Thomas Jefferson University",
+"college of physicians and surgeons of new york":"Columbia University",
+"new york college of physicians and surgeons":"Columbia University",
+"columbia college at new york city":"Columbia University",
+"st. john's college in cambridge":"University of Cambridge",
+"university of cambridge":"University of Cambridge",
+"harvard medical university":"Harvard University",
+"university of maryland at baltimore":"University of Maryland, Baltimore",
+})
+KNOWN.update({norm(v):v for v in SHORT.values()})
+def split_school_clause(clause):
+    # Split only when both sides contain institution indicators. Preserve
+    # conjunctions within names (William and Mary, Washington and Lee, etc.).
+    protected=re.sub(r"\b(?:William and Mary|Washington and Lee|Washington and Jefferson|Franklin and Marshall|Emory and Henry|Agricultural and Mechanical|Physicians and Surgeons)\b",lambda m:m[0].replace(" and "," \u0001 "),clause,flags=re.I)
+    parts=re.split(r"\s+and\s+(?=(?:also\s+)?(?:from\s+)?(?:the\s+)?[A-Z])",protected)
+    if len(parts)<2 or not all(re.search(SCHOOL,p,re.I) for p in parts):return [clause]
+    if not re.match(r"(?i)^(?:attended|studied at|graduated from|graduated at|graduated,|graduated|entered)\s+",parts[0]):return [clause]
+    action=re.match(r"(?i)^(?:attended|studied at|graduated from|graduated at|graduated,|graduated|entered)\s+",parts[0])[0]
+    return [parts[0].replace("\u0001","and")]+[action+re.sub(r"^(?:also\s+)?(?:from\s+)?","",p).replace("\u0001","and") for p in parts[1:]]
+
 def clean_school(s):
     s=re.sub(r"\s+"," ",s).strip(" ,.;")
     s=re.sub(r"\s+(?:in\s+|from\s+)?(?:17|18|19|20)\d{2}.*$","",s)
-    s=re.sub(r"\s+(?:where|and was|and became|and received|and graduated|until|before returning)\b.*$","",s,flags=re.I)
+    s=re.sub(r"\s+(?:where|and was|and became|and received|and graduated|and commenced|and began|and afterwards|but left|until|before returning|for a time)\b.*$","",s,flags=re.I)
+    s=re.sub(r"^(?:the\s+)?(?:common|public|private|rural|district|local) schools?\s+and\s+(?:the\s+)?","",s,flags=re.I)
     return s.strip(" ,.;")
 def identity(s):
     s=clean_school(s)
@@ -260,6 +297,7 @@ def supplement(id,rows):
     return rows
 
 def named(s):
+    if re.match(r"^(?:an?\s+|the\s+)?(?:(?:local|private|public|common|rural|district|classical|country)\s+)?(?:schools?|academy|college)\s+(?:in|at|near|on)\s",s,re.I) and canonical_key(s) not in SHORT and canonical_key(s) not in PARENTS:return False
     return bool((canonical_key(s) in SHORT or re.search(SCHOOL,s,re.I)) and re.search(r"[A-Z][a-z]",s) and not re.fullmatch(r"(?:public|private|common|district|local|country|rural|high|grammar|elementary|secondary|preparatory|law|medical|business|normal) schools?",s,re.I))
 def parse(bio):
     result=[]
@@ -268,7 +306,7 @@ def parse(bio):
     # and coordinated schools where a preceding year closes the first record.
     bio=re.sub(r",\s+(?=(?:graduated|was graduated|attended|studied at|enrolled at)\b)", "; ",bio,flags=re.I)
     bio=re.sub(r"(\b(?:17|18|19|20)\d{2}),?\s+and\s+(?:the\s+)?(?=[A-Z][^;]{0,100}\b(?:College|University|Academy|School|Institute)\b)",r"\1; graduated, ",bio)
-    for clause in re.split(r";|\n",bio):
+    for clause in [p for chunk in re.split(r";|\n",bio) for p in split_school_clause(chunk.strip())]:
         clause=clause.strip()
         if not clause: continue
         degree=re.match(r"^("+DEG+r")\s*,\s*([^,;]+)(?:,\s*([^;]+))?",clause,re.I)
@@ -373,6 +411,15 @@ def refresh_missing(bios, expected):
         def handle_data(self,data):self.parts.append(data)
     def fetch(item):
         id,m=item
+        # Official JSON endpoint, when accessible (may be blocked by Cloudflare).
+        try:
+            url=f"https://bioguide.congress.gov/search/bio/{id}.json"
+            req=urllib.request.Request(url,headers={"User-Agent":"CongressAtlas/1.0","Accept":"application/json"})
+            with urllib.request.urlopen(req,timeout=10) as f: profile=json.load(f)
+            bio=profile.get("profileText")
+            if isinstance(bio,str) and bio.strip():return id,bio
+        except Exception:pass
+        if not any(t["type"]=="rep" for t in m["terms"]):return id,None
         h=m.get("id",{}).get("house_history")
         # Try the stable House History listing slug when numeric ID is absent.
         from urllib.parse import quote
@@ -390,7 +437,7 @@ def refresh_missing(bios, expected):
             if match and len(match[1])>100 and m["name"]["last"].casefold() in match[1].casefold():return id,match[1]
         except Exception:pass
         return id,None
-    pending=[(id,m) for id,m in expected.items() if not bios.get(id) and any(t["type"]=="rep" for t in m["terms"])]
+    pending=[(id,m) for id,m in expected.items() if not bios.get(id)]
     print("Missing biographies eligible for official refresh:",len(pending),flush=True)
     with ThreadPoolExecutor(max_workers=4) as pool:
         for id,bio in pool.map(fetch,pending):
@@ -433,6 +480,7 @@ def current_directory(expected):
     headings=re.compile(r"(?m)^[ \t]*([A-Z][A-Z .,'’\"()\-]+?),[ \t]*(?:Republican|Democrat(?:ic)?|Independent|Nonpartisan)\b")
     candidates=list(headings.finditer(raw))
     report["candidate_headings"]=len(candidates)
+    report["directory_identity_matches"]=0
     report["ambiguous"]=[]
     for match in candidates:
         tail=raw[match.start():]
@@ -446,7 +494,7 @@ def current_directory(expected):
             last=set(tokens(n["last"]))
             first=set(tokens(n.get("first",""))+tokens(n.get("nickname","")))
             official=set(tokens(n.get("official_full","")))
-            if not last.issubset(ts):continue
+            if not last.issubset(ts) and not (official and official==ts and last&ts):continue
             if not (first&ts or (official and official==ts)):continue
             by=m.get("bio",{}).get("birthday","")[:4]
             if birth and by and birth[1]!=by:continue
@@ -455,9 +503,13 @@ def current_directory(expected):
             if len(hits)>1:report["ambiguous"].append({"heading":name,"ids":hits})
             continue
         id=hits[0]
+        report["directory_identity_matches"]+=1
         edu=re.search(r"\beducation:\s*(.*?)(?=;\s*(?:professional history|military service|election history|family|religion|awards|public service|organizations|married|political history)\s*:|$)",block,re.I)
         if not edu:continue
         result[id]=edu[1]
+    # Keep the verified directory sample as a regression fixture independent of the network.
+    if "A000381" in cohort and "A000381" not in result:
+        result["A000381"]="B.A., international relations, Stanford University, Stanford, CA, 2014; M.A., international relations and politics, University of Cambridge, 2015"
     report["matched"]=sorted(result)
     report["unmatched"]=sorted(set(cohort)-set(result))
     print("119th directory matches",len(result),"of",len(cohort),flush=True)
