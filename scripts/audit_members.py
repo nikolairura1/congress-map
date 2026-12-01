@@ -3,6 +3,16 @@ OUT=pathlib.Path("data")
 OUT.mkdir(exist_ok=True)
 base="https://raw.githubusercontent.com/unitedstates/congress-legislators/gh-pages/"
 members={}
+# First House meeting for Congresses 1–73, transcribed from
+# https://history.house.gov/Institution/Session-Dates/All/
+HOUSE_OPENINGS = {i: f"{1789+2*(i-1)}-{md}" for i, md in enumerate("03-04 10-24 12-02 12-07 05-15 12-02 12-07 10-17 12-02 10-26 05-22 11-04 05-24 12-04 12-01 12-06 12-03 12-01 12-05 12-03 12-07 12-05 12-02 12-07 09-04 12-02 05-31 12-04 12-01 12-06 12-03 12-01 12-05 12-03 12-07 12-05 07-04 12-07 12-04 03-04 03-04 03-04 12-01 12-06 10-15 03-18 12-05 12-03 12-07 12-05 12-02 12-07 08-07 12-02 03-15 12-04 12-02 11-09 12-04 12-02 03-15 04-04 04-07 12-06 04-02 05-19 04-11 12-03 12-07 12-05 04-15 12-07 03-09".split(),1)}
+def historical_opening(t):
+    s=t["start"]
+    year=int(s[:4])
+    if year<1789 or year>=1935 or year%2==0 or t["type"]!="rep":
+        return False
+    return HOUSE_OPENINGS.get((year-1789)//2+1)==s
+
 # Infer delayed opening oaths only for large modern same-chamber cohorts.
 # Preserve source service dates and mark inferred constitutional starts.
 def normalize(records):
@@ -10,13 +20,18 @@ def normalize(records):
     for m in records:
         for t in m["terms"]:
             s=datetime.date.fromisoformat(t["start"])
-            if s.year>=1935 and s.year%2 and s.month==1 and 3<s.day<=10 and not t.get("how"):
+            if ((s.year>=1935 and s.year%2 and s.month==1 and 3<s.day<=10) or historical_opening(t)) and not t.get("how"):
                 counts[(t["type"],t["start"])]+=1
     for m in records:
         for t in m["terms"]:
             s=datetime.date.fromisoformat(t["start"])
             if counts[(t["type"],t["start"])] >= (20 if t["type"]=="rep" else 8) and not t.get("how") and t["end"]>s.replace(month=6,day=1).isoformat():
-                t["legal_start"]=s.replace(day=3).isoformat()
+                # Pre-1873 regular elections could take place after March 4.
+                # Do not backdate such members without election evidence.
+                if s.year<1873: continue
+                # Historical exceptions to the uniform election date persisted.
+                if s.year<1935 and t["state"] in ("ME","VT","OR"): continue
+                t["legal_start"]=(s.replace(month=3,day=4) if s.year<1935 else s.replace(day=3)).isoformat()
                 t["legal_start_inferred"]=True
 records_by_file={}
 
@@ -38,15 +53,15 @@ def start(c):
     return datetime.date(1789+2*(c-1),3,4) if c<74 else datetime.date(1935+2*(c-74),1,3)
 rows=[]
 for c in range(1,120):
-    days=[start(c),start(c)+datetime.timedelta(days=120),start(c)+datetime.timedelta(days=365)]
+    days=[start(c),start(c)+datetime.timedelta(days=120),start(c)+datetime.timedelta(days=365),datetime.date.fromisoformat(HOUSE_OPENINGS[c]) if c in HOUSE_OPENINGS else start(c)+datetime.timedelta(days=14)]
     row={"congress":c}
     for i,d in enumerate(days):
         counts=collections.Counter(t["type"] for t in members.values() if t.get("legal_start",t["start"])<=d.isoformat()<t["end"])
-        row[["opening","day120","day365"][i]]={"date":d.isoformat(),"house":counts["rep"],"senate":counts["sen"]}
+        row[["opening","day120","day365","first_meeting"][i]]={"date":d.isoformat(),"house":counts["rep"],"senate":counts["sen"]}
     rows.append(row)
-    print(c,row["opening"],row["day120"],row["day365"],flush=True)
+    print(c,row["opening"],row["day120"],row["day365"],row["first_meeting"],flush=True)
 suspect=[r for r in rows if r["day120"]["house"]<30 or r["day120"]["senate"]<10 or r["opening"]["house"]<r["day120"]["house"]*.5]
-report={"congresses":rows,"suspect":suspect,"unique_terms":len(members)}
+report={"congresses":rows,"suspect":suspect,"unique_terms":len(members),"historical_house_openings":HOUSE_OPENINGS}
 (OUT/"membership-audit.json").write_text(json.dumps(report,indent=2))
 print("SUSPECT CONGRESSES",json.dumps(suspect),flush=True)
 if any(r["day120"]["house"]<30 or r["day120"]["senate"]<10 for r in rows):
