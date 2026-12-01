@@ -83,6 +83,17 @@ function renderEducation(info,id,date){
  label.textContent=e.institution+(e.school!==e.institution?" ("+e.school+")":"")+" · "+(e.degree||e.relation)+(year?" · "+year:" · date unknown")+(year&&year>=Number(date.slice(0,4))?" (not established by selected date)":"");if(e.verification==="unverified_secondary")label.textContent+=" · Unverified secondary-source lead";label.title=e.evidence;line.append(label);if(e.source){const source=document.createElement("a");source.href=e.source;source.textContent="Source";source.target="_blank";source.rel="noopener";line.append(source);}block.append(line);}
  info.append(block);
 }
+const branchSeals={
+"United States Army":"Seal of the United States Department of the Army.svg",
+"United States Navy":"Seal of the United States Department of the Navy.svg",
+"United States Marine Corps":"Emblem of the United States Marine Corps.svg",
+"United States Air Force":"Seal of the United States Department of the Air Force.svg",
+"United States Coast Guard":"Seal of the United States Coast Guard.svg",
+"United States Space Force":"Seal of the United States Space Force.svg"
+};
+const warIcons={"American Revolutionary War":"⚔","War of 1812":"⚓","Mexican–American War":"⚔","American Civil War":"⚔","Spanish–American War":"⚓","Philippine–American War":"⚔","World War I":"✚","World War II":"★","Korean War":"✪","Vietnam War":"✪","Gulf War":"◆","War in Afghanistan":"▲","Iraq War":"◆","Black Hawk War":"⚔","Seminole Wars":"⚔","Texas Revolution":"★"};
+function branchLogo(branch){return branchSeals[branch]?"https://commons.wikimedia.org/wiki/Special:FilePath/"+encodeURIComponent(branchSeals[branch])+"?width=96":null;}
+function militaryIcon(parent,symbol){const el=document.createElement("span");el.className="military-icon";el.textContent=symbol;el.setAttribute("aria-hidden","true");parent.append(el);}
 function renderMilitary(info,id,date){
  const block=document.createElement("div");block.className="education";
  const title=document.createElement("strong");title.textContent="Military service";block.append(title);
@@ -90,8 +101,11 @@ function renderMilitary(info,id,date){
  if(!rows.length){const p=document.createElement("p");p.textContent=status==="explicit_no_service"?"No military service (explicitly documented).":status==="missing_biography"?"Military service unknown — biography unavailable.":status==="not_documented"?"Military service not documented in available biography.":"Military service data unavailable.";block.append(p);}
  for(const e of rows){
    const line=document.createElement("div");line.className="education-row";
+   const logo=branchLogo(e.branch);
+   if(logo){const seal=document.createElement("img");seal.src=logo;seal.alt=e.branch+" seal";seal.loading="lazy";seal.onerror=()=>{seal.remove();};line.append(seal);}
+   else militaryIcon(line,"⚔");
    const a=document.createElement("a");a.href=e.source;a.target="_blank";a.rel="noopener";a.textContent=e.branch;a.title=e.evidence;line.append(a);
-   const t=document.createElement("span");t.textContent=[e.component,e.start_year?(e.start_year+(e.end_year?"–"+e.end_year:"")):"Dates unknown",...(e.wars||[]),!(e.wars||[]).length?"Conflict not documented":null,e.start_year&&e.start_year>=Number(date.slice(0,4))?"Not established by selected date":null].filter(Boolean).join(" · ");t.title=e.evidence;line.append(t);block.append(line);
+   const t=document.createElement("span");t.textContent=[e.component,e.start_year?(e.start_year+(e.end_year?"–"+e.end_year:"")):"Dates unknown",...(e.wars||[]).map(w=>(warIcons[w]||"⚔")+" "+w),!(e.wars||[]).length?"Conflict not documented":null,e.start_year&&e.start_year>=Number(date.slice(0,4))?"Not established by selected date":null].filter(Boolean).join(" · ");t.title=e.evidence;line.append(t);block.append(line);
  }
  info.append(block);
 }
@@ -109,14 +123,14 @@ function searchEntries(){
  for(const b of militaryIndex.branches){
    if(!all&&!us&&!matches([b.name,...(alias[b.name]||[])]))continue;
    if(us&&!all&&!b.name.startsWith("United States "))continue;
-   entries.push({military:"branch",branch:b.name,label:b.name,depth:all||us?1:0});
+   entries.push({military:"branch",branch:b.name,label:b.name,logo:branchLogo(b.name),symbol:"⚔",depth:all||us?1:0});
  }
  for(const component of ["National Guard","Reserve"]){
    if(all||matches([component,component==="Reserve"?"military reserves":"army national guard"]))entries.push({military:"component",component,label:component,depth:all?1:0});
  }
  const warAliases={"World War I":["wwi","ww1","first world war"],"World War II":["wwii","ww2","second world war"],"American Civil War":["civil war"],"American Revolutionary War":["revolutionary war"],"Mexican–American War":["mexican war"]};
  for(const w of militaryIndex.wars){
-   if(matches([w.name,...(warAliases[w.name]||[])]))entries.push({military:"war",war:w.name,label:w.name+" — documented service",depth:0});
+   if(matches([w.name,...(warAliases[w.name]||[])]))entries.push({military:"war",war:w.name,label:w.name+" — documented service",symbol:warIcons[w.name]||"⚔",depth:0});
  }
  function addUniversity(key,depth=0,withChildren=true){
    const i=institutions[key];if(!i)return;
@@ -155,6 +169,7 @@ function updateSchoolList(){
  for(const entry of rows){
    const btn=document.createElement("button");btn.type="button";btn.className="school-result";btn.style.paddingLeft=(12+entry.depth*22)+"px";
    if(entry.logo){const img=document.createElement("img");img.src=entry.logo;img.alt="";img.onerror=()=>img.remove();btn.append(img);}
+   if(!entry.logo&&entry.symbol)militaryIcon(btn,entry.symbol);
    const text=document.createElement("span");text.textContent=entry.depth&&entry.subdivision?entry.subdivision:entry.label;btn.append(text);
    btn.onclick=()=>selectEntry(entry);el.append(btn);
  }
