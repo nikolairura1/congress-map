@@ -115,6 +115,42 @@ jobs:
           assert {"Princeton University","Harvard University"}.issubset({r["institution"] for r in education["C001098"]})
           print("Verified",len(education),"members; education",sum(bool(v) for v in education.values()),"military",sum(bool(v) for v in military.values()),flush=True)
           PY
+      - run: pip install pillow
+      - name: Restore party portrait assets
+        uses: actions/cache@v4
+        with:
+          path: data/party-icons
+          key: party-portraits-v1
+      - name: Prepare engraved party portrait icons
+        run: |
+          python - <<'PY'
+          import concurrent.futures, pathlib, urllib.request, urllib.parse, hashlib, io
+          from PIL import Image, ImageOps
+          root=pathlib.Path("data/party-icons")
+          root.mkdir(parents=True,exist_ok=True)
+          files={"washington":"WASHINGTON, George-President (BEP engraved portrait).jpg","clay":"Appleton's Clay Henry.jpg","crawford":"CRAWFORD, William H-Treasury (BEP engraved portrait).jpg","jackson":"JACKSON, Andrew-President (BEP engraved portrait).jpg","lincoln":"LINCOLN, Abraham-President (BEP engraved portrait).jpg","dorr":"Thomas Wilson Dorr engraving.jpg","greeley":"Appletons' Greeley Horace.jpg"}
+          def fetch(item):
+              key, name=item
+              out=root/(key+".png")
+              if out.exists(): return
+              filename=name.replace(" ","_")
+              h=hashlib.md5(filename.encode()).hexdigest()
+              base="https://upload.wikimedia.org/wikipedia/commons/"
+              url=base+"thumb/"+h[0]+"/"+h[:2]+"/"+urllib.parse.quote(filename)+"/250px-"+urllib.parse.quote(filename)
+              try:
+                  req=urllib.request.Request(url,headers={"User-Agent":"CongressAtlas/1.0 (https://github.com/nikolairura1/congress-map)"})
+                  with urllib.request.urlopen(req,timeout=15) as r: raw=r.read()
+                  img=Image.open(io.BytesIO(raw)).convert("RGB")
+                  img=ImageOps.fit(img,(96,96),centering=(0.5,0.25))
+                  img=ImageOps.colorize(ImageOps.grayscale(img),"#262321","#f4ecdc")
+                  img.save(out,optimize=True)
+                  print("Portrait ready:",key,flush=True)
+              except Exception as e:
+                  print("Portrait unavailable:",key,str(e),flush=True)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+              list(ex.map(fetch,files.items()))
+          (root/"sources.json").write_text(__import__("json").dumps({k:{"source":"https://commons.wikimedia.org/wiki/File:"+urllib.parse.quote(v),"modification":"Cropped and sepia toned; custom atlas identifier"} for k,v in files.items()},indent=2))
+          PY
       - run: node --check app.js
       - run: mkdir site && cp index.html style.css app.js site/ && cp -r data site/ && base64 -d assets/liberty.webp.b64 > site/liberty.webp
       - uses: actions/upload-pages-artifact@v3
