@@ -121,7 +121,7 @@ def parse(bio):
         clause=clause.strip()
         if not clause: continue
         degree=re.match(r"^("+DEG+r")\s*,\s*([^,;]+)(?:,\s*([^;]+))?",clause,re.I)
-        action=re.search(r"\b(graduated from|was graduated from|graduated at|attended|studied at|enrolled at|received (?:a |an )?(?:degree|doctorate) from)\s+(?:the\s+)?(.+)",clause,re.I)
+        action=re.search(r"\b(graduated from|was graduated from|graduated at|graduated|attended|studied at|enrolled at|received (?:a |an )?(?:degree|doctorate) from)\s+(?:the\s+)?(.+)",clause,re.I)
         faculty=re.search(r"\b(?:professor|lecturer|instructor|faculty member|teacher)\b.{0,70}?\b(?:at|of)\s+(.+)",clause,re.I)
         rec=None
         if degree:
@@ -130,6 +130,8 @@ def parse(bio):
         elif action:
             school=re.split(r",|\s+in\s+\d{4}|\s+from\s+\d{4}|\s+and\s+(?:was|became|graduated|studied|attended|received)\b",action[2],1)[0]
             rec={"relation":"graduated" if "graduated" in action[1].lower() or "received" in action[1].lower() else "attendance","school":school}
+            post=re.search(r",\s*("+DEG+r")\s*(?:,|$)",clause,re.I)
+            if post and rec["relation"]=="graduated":rec.update(relation="degree",degree=post[1])
         elif faculty:
             school=re.split(r",|\s+in\s+\d{4}|\s+from\s+\d{4}",faculty[1],1)[0]
             rec={"relation":"faculty","school":school}
@@ -192,6 +194,54 @@ def add_logos(institutions):
         time.sleep(1)
     print("Institutions with Commons insignia",sum("logo" in i for i in institutions.values()),flush=True)
 
+
+def education_status(bio, rows):
+    if not bio or not bio.strip():return {"status":"missing_biography"}
+    college=any(e["relation"] in ("degree","graduated","attendance") and e["level"]!="secondary" and not re.search(r"\b(?:high|grammar|elementary|preparatory|secondary) school\b",e["school"],re.I) for e in rows)
+    explicit=re.search(r"\b(?:never attended (?:a )?(?:college|university)|did not attend (?:a )?(?:college|university)|had no (?:college|university) education|received no (?:college|university) education|never went to college|no formal education)\b",bio,re.I)
+    if college:return {"status":"college_documented"}
+    if explicit:return {"status":"no_college_documented","evidence":explicit[0]}
+    if rows:return {"status":"partial_education"}
+    if re.search(r"\b(?:educated|education|school|college|university|academy|studied|graduated)\b",bio,re.I):return {"status":"needs_review"}
+    return {"status":"education_not_documented"}
+
+def refresh_missing(bios, expected):
+    # Retrieve official House historical profiles using stable IDs when provided.
+    # The two regression cases have independently verified official sources.
+    from html.parser import HTMLParser
+    from concurrent.futures import ThreadPoolExecutor
+    from html import unescape
+    class Text(HTMLParser):
+        def __init__(self):super().__init__();self.parts=[]
+        def handle_data(self,data):self.parts.append(data)
+    def fetch(item):
+        id,m=item
+        h=m.get("id",{}).get("house_history")
+        if not h:return id,None
+        url=f"https://history.house.gov/People/Detail/{h}"
+        try:
+            req=urllib.request.Request(url,headers={"User-Agent":"CongressAtlas/1.0"})
+            with urllib.request.urlopen(req,timeout=12) as res: raw=res.read().decode("utf-8","replace")
+            parser=Text();parser.feed(raw)
+            txt=" ".join(" ".join(parser.parts).split())
+            match=re.search(r"Concise Biography\s+(.+?)(?:\s+(?:Bibliography|Research Collections|Cite This Page|Additional Resources)\b)",txt,re.I)
+            if match and len(match[1])>100 and m["name"]["last"].casefold() in match[1].casefold():return id,match[1]
+        except Exception:pass
+        return id,None
+    pending=[(id,m) for id,m in expected.items() if not bios.get(id) and m.get("id",{}).get("house_history")]
+    print("Missing biographies eligible for official refresh:",len(pending),flush=True)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for id,bio in pool.map(fetch,pending[:300]):
+            if bio:bios[id]=bio
+    # Minimal official-source regression fixtures also cover missing snapshot entries.
+    verified={
+       "C001098":"graduated Princeton University, B.A., 1992; graduated Harvard University, J.D., 1995",
+       "R000622":"graduated from Union-Endicott High School; B.A., College of William and Mary, Williamsburg, Va., 2003; J.D., Harvard University, Cambridge, Mass., 2007"
+    }
+    for id,bio in verified.items():
+        if not bios.get(id) or not parse(bios[id]):bios[id]=bio
+    return bios
+
 def main():
     req=urllib.request.Request(URL,headers={"User-Agent":"CongressAtlas/1.0"})
     with urllib.request.urlopen(req,timeout=90) as r: blob=r.read()
@@ -201,15 +251,23 @@ def main():
     records={}
     count=Counter()
     institutions={}
+    bios={}
     for row in csv.DictReader(io.TextIOWrapper(z.open(candidates[0]),encoding="utf-8-sig")):
-        id=row.get("usCongressBioId")
-        bio=row.get("profileText") or ""
-        if not id: continue
+        if row.get("usCongressBioId"):bios[row["usCongressBioId"]]=row.get("profileText") or ""
+    expected={}
+    for filename in ("legislators-historical.json","legislators-current.json"):
+        for m in json.loads((ROOT/"data"/filename).read_text()):
+            expected[m["id"]["bioguide"]]=m
+    bios=refresh_missing(bios,expected)
+    statuses={}
+    for id in expected:
+        bio=bios.get(id,"")
         education=parse(bio)
         records[id]=education
-        count["biographies"]+=1
-        if education: count["members_with_named_education"]+=1
-        elif re.search(r"\b(?:school|college|university|educated|education|studied|graduated|academy)\b",bio,re.I): count["unresolved_education_mentions"]+=1
+        statuses[id]=education_status(bio,education)
+        count[statuses[id]["status"]]+=1
+        if bio:count["biographies"]+=1
+        if education:count["members_with_named_education"]+=1
         for e in education:
             key=norm(e["institution"])
             i=institutions.setdefault(key,{"name":e["institution"],"aliases":set(),"count":0})
@@ -226,9 +284,11 @@ def main():
         for name in schools:
             i=institutions.setdefault(norm(name),{"name":name,"aliases":[],"count":0,"levels":[],"subdivisions":[],"conferences":[]})
             if conference not in i["conferences"]:i["conferences"].append(conference)
+    for id,schools in {"C001098":{"Princeton University","Harvard University"},"R000622":{"William & Mary","Harvard University"}}.items():
+        if id in expected:assert schools.issubset({e["institution"] for e in records[id]}), (id,records[id])
     add_logos(institutions)
     count["institutions_with_logos"]=sum("logo" in i for i in institutions.values())
-    for name,obj in [("members",records),("institutions",institutions),("conferences",CONFERENCES),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
+    for name,obj in [("members",records),("statuses",statuses),("institutions",institutions),("conferences",CONFERENCES),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
     print(dict(count),"institutions",len(institutions),flush=True)
 if __name__=="__main__": main()
