@@ -33,6 +33,73 @@ def normalize(records):
                 if s.year<1935 and t["state"] in ("ME","VT","OR"): continue
                 t["legal_start"]=(s.replace(month=3,day=4) if s.year<1935 else s.replace(day=3)).isoformat()
                 t["legal_start_inferred"]=True
+
+# Independent Senate historical roster check using official state-by-state lists.
+# Dates ending March 3 are inclusive in the Senate table; other end dates are
+# treated as transition dates for the atlas, not silently used to rewrite terms.
+def senate_reference(records):
+    from html.parser import HTMLParser
+    import re
+    from concurrent.futures import ThreadPoolExecutor
+    codes="AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split()
+    class Table(HTMLParser):
+        def __init__(self):
+            super().__init__();self.rows=[];self.row=None;self.cell=None;self.id=None
+        def handle_starttag(self,tag,attrs):
+            if tag=="tr":self.row=[];self.id=None
+            if tag in ("td","th") and self.row is not None:self.cell=[]
+            if tag=="a" and self.row is not None:
+                href=dict(attrs).get("href","")
+                if "bioguide.congress.gov" in href:
+                    m=re.search(r"\b[A-Z]\d{6}\b",href)
+                    if m:self.id=m[0]
+        def handle_data(self,data):
+            if self.cell is not None:self.cell.append(data)
+        def handle_endtag(self,tag):
+            if tag in ("td","th") and self.cell is not None:
+                self.row.append(" ".join(" ".join(self.cell).split()));self.cell=None
+            if tag=="tr" and self.row is not None:
+                self.rows.append((self.id,self.row));self.row=None
+    def date(s):
+        m=re.search(r"([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})",s)
+        if not m:return None
+        months="jan feb mar apr may jun jul aug sep oct nov dec".split()
+        try:return datetime.date(int(m[3]),months.index(m[1][:3].lower())+1,int(m[2])).isoformat()
+        except ValueError:return None
+    def fetch(state):
+        url=f"https://www.senate.gov/states/{state}/senators.htm"
+        try:
+            req=urllib.request.Request(url,headers={"User-Agent":"CongressAtlas/1.0"})
+            with urllib.request.urlopen(req,timeout=20) as f:raw=f.read().decode("utf-8","replace")
+            p=Table();p.feed(raw);out=[]
+            for id,cells in p.rows:
+                if not id or len(cells)<4:continue
+                start,end=date(cells[2]),date(cells[3])
+                if start and (end or "present" in cells[3].lower()):
+                    out.append({"id":id,"state":state,"start":start,"end":end,"name":cells[1],"source":url})
+            return state,out
+        except Exception as e:
+            print("Senate reference unavailable",state,e,flush=True);return state,[]
+    with ThreadPoolExecutor(max_workers=5) as pool: results=dict(pool.map(fetch,codes))
+    terms=collections.defaultdict(list)
+    for m in records:
+        for t in m["terms"]:
+            if t["type"]=="sen":terms[m["id"]["bioguide"],t["state"]].append(t)
+    mismatches=[]
+    # Every year, midyear, compare official service intervals to existing data.
+    for state,rows in results.items():
+        for y in range(1789,2027):
+            d=f"{y}-07-01"
+            if d>datetime.date.today().isoformat():continue
+            expected={r["id"] for r in rows if r["start"]<=d and (not r["end"] or d<r["end"])}
+            actual={id for (id,s),ts in terms.items() if s==state and any(t.get("legal_start",t["start"])<=d<t["end"] for t in ts)}
+            if rows and expected!=actual:mismatches.append({"state":state,"date":d,"missing":sorted(expected-actual),"unexpected":sorted(actual-expected)})
+    report={"source":"https://www.senate.gov/states/","states_with_reference":sum(bool(v) for v in results.values()),"failed_states":[s for s,v in results.items() if not v],"mismatches":mismatches}
+    (OUT/"senate-reference-audit.json").write_text(json.dumps(report,indent=2))
+    (OUT/"senate-reference.json").write_text(json.dumps(results,separators=(",",":")))
+    print("Senate reference audit",report["states_with_reference"],"states",len(mismatches),"midyear discrepancies",flush=True)
+    return results
+
 records_by_file={}
 
 for filename in ("legislators-historical.json","legislators-current.json"):
@@ -54,6 +121,7 @@ for records in records_by_file.values():
                     t["end_source"]="https://www.govinfo.gov/content/pkg/CREC-2025-01-09/pdf/CREC-2025-01-09-pt1-PgS69-6.pdf"
 assert not any(t["type"]=="sen" and t["start"]<="2025-01-10"<t["end"] for records in records_by_file.values() for m in records if m["id"]["bioguide"]=="V000137" for t in m["terms"])
 
+senate_reference([m for records in records_by_file.values() for m in records])
 for filename,records in records_by_file.items():
     (OUT/filename).write_text(json.dumps(records,separators=(",",":")))
     for m in records:
