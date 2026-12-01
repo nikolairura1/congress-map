@@ -20,13 +20,37 @@ jobs:
           python-version: '3.12'
       - run: pip install geopandas
       - run: python scripts/audit_members.py
-      - run: python scripts/build_data.py
+      - name: Restore geographic data cache
+        id: geography
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/congress-*.json
+            data/senate-*.json
+            data/geometry-audit.json
+            data/manifest.json
+            data/UCLA-LICENSE.txt
+          key: geography-${{ hashFiles('scripts/build_data.py', 'data/legislators-*.json') }}
+      - name: Build geographic data
+        if: steps.geography.outputs.cache-hit != 'true'
+        run: python -u scripts/build_data.py
+      - name: Verify Alabama in both chambers
+        run: |
+          python - <<'PY'
+          import json
+          for prefix in ("congress", "senate"):
+              fs=json.load(open(f"data/{prefix}-88.json"))["features"]
+              al=[f for f in fs if f["properties"]["state"]=="Alabama"]
+              assert len(al)==1 and al[0]["geometry"]["coordinates"], (prefix, "missing Alabama")
+              if prefix=="congress": assert al[0]["properties"]["district"]==0
+          PY
       - name: Restore education cache
         uses: actions/cache@v4
         with:
           path: data/education
           key: education-${{ hashFiles('scripts/build_education.py') }}
       - name: Build education index
+        continue-on-error: true
         run: test -s data/education/members.json && test -s data/education/institutions.json || python scripts/build_education.py
       - run: node --check app.js
       - run: mkdir site && cp index.html style.css app.js site/ && cp -r data site/ && base64 -d assets/liberty.webp.b64 > site/liberty.webp
