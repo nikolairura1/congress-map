@@ -44,14 +44,54 @@ jobs:
               assert len(al)==1 and al[0]["geometry"]["coordinates"], (prefix, "missing Alabama")
               if prefix=="congress": assert al[0]["properties"]["district"]==0
           PY
+      - name: Audit and repair missing Senate outlines
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          from shapely.geometry import shape
+          root=pathlib.Path("data")
+          reference=json.loads((root/"senate-reference.json").read_text())
+          names="Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming".split("|")
+          codes="AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split()
+          states=dict(zip(codes,names))
+          maps={c:json.loads((root/f"senate-{c}.json").read_text()) for c in range(1,120)}
+          valid={}
+          for c,g in maps.items():
+              for f in g["features"]:
+                  try:
+                      geom=shape(f["geometry"])
+                      if not geom.is_empty and geom.area>0 and geom.is_valid:
+                          valid[c,f["properties"]["state"]]=f
+                  except Exception:pass
+          repairs=[]; unresolved=[]
+          def begin(c):
+              return f"{1789+2*(c-1)}-03-04" if c<74 else f"{1935+2*(c-74)}-01-03"
+          for c,g in maps.items():
+              expected={states[s] for s,rows in reference.items() if s in states and any(r["start"]<begin(c+1) and (not r["end"] or r["end"]>begin(c)) for r in rows)}
+              for name in sorted(expected):
+                  if (c,name) in valid:continue
+                  neighbors=[n for n,s in valid if s==name]
+                  if not neighbors:
+                      unresolved.append({"congress":c,"state":name})
+                      continue
+                  n=min(neighbors,key=lambda x:(abs(x-c),x))
+                  f=dict(valid[n,name]);f["properties"]={**f["properties"],"outline_approximate":True,"outline_from_congress":n}
+                  g["features"]=[x for x in g["features"] if x["properties"]["state"]!=name]+[f]
+                  repairs.append({"congress":c,"state":name,"outline_from":n})
+              (root/f"senate-{c}.json").write_text(json.dumps(g,separators=(",",":")))
+          texas=[f for f in maps[33]["features"] if f["properties"]["state"]=="Texas"]
+          assert len(texas)==1 and not shape(texas[0]["geometry"]).is_empty,"Texas missing in 33rd Congress"
+          (root/"senate-geometry-audit.json").write_text(json.dumps({"repairs":repairs,"unresolved":unresolved},indent=2))
+          print("Senate outline repairs",len(repairs),"unresolved",len(unresolved))
+          PY
       - name: Restore education cache
         uses: actions/cache@v4
         with:
           path: data/education
-          key: education-${{ hashFiles('scripts/build_education.py') }}
+          key: education-${{ hashFiles('scripts/build_education.py', 'data/legislators-*.json') }}
       - name: Build education index
         continue-on-error: true
-        run: test -s data/education/members.json && test -s data/education/institutions.json || python scripts/build_education.py
+        run: test -s data/education/members.json && test -s data/education/institutions.json && test -s data/education/119th-coverage.json || python scripts/build_education.py
       - run: node --check app.js
       - run: mkdir site && cp index.html style.css app.js site/ && cp -r data site/ && base64 -d assets/liberty.webp.b64 > site/liberty.webp
       - uses: actions/upload-pages-artifact@v3
