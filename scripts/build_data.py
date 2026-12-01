@@ -59,12 +59,17 @@ with tempfile.TemporaryDirectory() as tmp:
                         terms[c,t["state"],t["type"]].append(t)
     state_cache={}
     raw_groups={}
+    dissolved_cache={}
+    simplified_cache={}
     for congress,features in plans.items():
         grouped=defaultdict(list)
         for f in features:
-            if f["geometry"]: grouped[code(f["properties"]["state"])].append(shape(f["geometry"]))
+            if f["geometry"]: grouped[code(f["properties"]["state"])].append(f)
         for s,gs in grouped.items():
-            state_cache[congress,s]=dissolve(gs)
+            key=tuple(sorted(id(f) for f in gs))
+            if key not in dissolved_cache:
+                dissolved_cache[key]=dissolve([shape(f["geometry"]) for f in gs])
+            state_cache[congress,s]=dissolved_cache[key]
         raw_groups[congress]=grouped
     repairs=[]
     unmatched=[]
@@ -100,6 +105,8 @@ with tempfile.TemporaryDirectory() as tmp:
             # Congress Legislators documents 0 as at-large; -1 is unknown,
             # never interpret unknown alone as statewide.
             statewide=bool(ds) and ds=={0}
+            if ds=={1} and len({f["properties"]["district"] for f in existing})<=1:
+                statewide=True
             if (congress,s)==(88,"AL"): statewide=True
             if statewide:
                 house.append({"type":"Feature","properties":{"state":name,"district":0,"statewide":True},"geometry":mapping(geom)})
@@ -111,8 +118,10 @@ with tempfile.TemporaryDirectory() as tmp:
                     # A statewide seat alongside numbered seats is shown in
                     # each district's roster, not as an overlapping polygon.
                     if f["properties"]["district"]==0 and numbered: continue
-                    f={"type":"Feature","properties":dict(f["properties"]),"geometry":mapping(shape(f["geometry"]).simplify(0.002,preserve_topology=True))}
-                    house.append(f)
+                    k=id(f)
+                    if k not in simplified_cache:
+                        simplified_cache[k]={"type":"Feature","properties":dict(f["properties"]),"geometry":mapping(shape(f["geometry"]).simplify(0.002,preserve_topology=True))}
+                    house.append(simplified_cache[k])
                 if not existing and roster:
                     unmatched.append({"congress":congress,"state":s,"districts":sorted(str(d) for d in ds),"reason":"missing numbered geometry"})
         for prefix,records in [("congress",house),("senate",states)]:
