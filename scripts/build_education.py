@@ -57,9 +57,9 @@ def parent(s):
 def level(e):
     s=e["school"].lower()
     d=re.sub(r"[^a-z]","",e.get("degree","").lower())
-    if re.search(r"high school|secondary school|grammar school|preparatory school",s):return "secondary"
+    if re.search(r"high school|secondary school|grammar school|preparatory school",s) and not re.search(r"\b(?:university|college)\b",s):return "secondary"
     if d in ("jd","llb","llm","lld") or re.search(r"law school|school of law|college of law|law center|law department",s):return "law"
-    if d in ("md","do","dds","dmd") or re.search(r"medical school|school of medicine|college of medicine|dental school",s):return "medicine"
+    if d in ("md","do","dds","dmd") or re.search(r"medical school|medical department|school of medicine|college of medicine|dental school",s):return "medicine"
     if d.startswith("b") or d in ("aa","as","ad","ab"):return "undergraduate"
     if d.startswith("m") or d in ("phd","scd") or re.search(r"graduate school|business school|divinity school",s):return "graduate"
     return "unspecified"
@@ -141,6 +141,48 @@ def canonical_key(s):
     k=re.sub(r"\buniv\.?\s+","university ",k)
     return k
 
+
+# Audit-derived aliases and independent institutions previously mismerged.
+DISTINCT={
+"indiana university of pennsylvania":"Indiana University of Pennsylvania",
+"california university of pennsylvania":"California University of Pennsylvania",
+"shippensburg university of pennsylvania":"Shippensburg University",
+"west chester university of pennsylvania":"West Chester University",
+"western university of pennsylvania":"University of Pittsburgh",
+"western university of pennsylvania (now the university of pittsburgh)":"University of Pittsburgh",
+}
+SHORT.update({
+"princeton college":"Princeton University","rhode island college (now brown university)":"Brown University",
+"washington college (now washington and lee university)":"Washington and Lee University",
+"augusta academy (now washington and lee university)":"Washington and Lee University",
+"liberty hall academy (now washington and lee university)":"Washington and Lee University",
+"queen's college (later rutgers college)":"Rutgers University",
+"queen's (now rutgers) college":"Rutgers University",
+"university of vermont at burlington":"University of Vermont",
+"university of west virginia at morgantown":"West Virginia University",
+"university of west virginia":"West Virginia University",
+"west virginia university at morgantown":"West Virginia University",
+"virginia military institute at lexington":"Virginia Military Institute",
+"south carolina college at columbia":"University of South Carolina",
+"south carolina college":"University of South Carolina",
+"notre dame university":"University of Notre Dame",
+"amherst (mass.) college":"Amherst College","oberlin (ohio) college":"Oberlin College",
+"union college at schenectady":"Union College","st. louis university":"Saint Louis University",
+"western reserve university":"Case Western Reserve University",
+"case institute of technology":"Case Western Reserve University",
+"emory college":"Emory University","transylvania college":"Transylvania University",
+"college of the city of new york":"City College of New York",
+"oxford university":"University of Oxford","oxford university in england":"University of Oxford",
+"university of glasgow in scotland":"University of Glasgow",
+"university of pennsylvania at philadelphia":"University of Pennsylvania",
+"columbia college in new york city":"Columbia University",
+"cincinnati law school":"University of Cincinnati",
+"holy cross college in worcester":"College of the Holy Cross",
+"university of california at berkeley":"University of California, Berkeley",
+})
+SHORT.update(DISTINCT)
+KNOWN.update({norm(v):v for v in SHORT.values()})
+
 def clean_school(s):
     s=re.sub(r"\s+"," ",s).strip(" ,.;")
     s=re.sub(r"\s+(?:in\s+|from\s+)?(?:17|18|19|20)\d{2}.*$","",s)
@@ -150,6 +192,8 @@ def identity(s):
     s=clean_school(s)
     k=canonical_key(s)
     if k in SHORT:return SHORT[k]
+    for alias,name in DISTINCT.items():
+        if re.search(r"(?<!\w)"+re.escape(alias)+r"(?!\w)",k):return name
     # A location-qualified known school can still contain a professional subdivision.
     for alias,name in sorted(SHORT.items(),key=lambda x:-len(x[0])):
         if k.startswith(alias+" ") and re.match(r"^(?:law department|law school|medical school|school of|college of|department of|graduate school|business school)\b",k[len(alias):].strip()):return name
@@ -159,6 +203,10 @@ def identity(s):
     if k in PARENTS:return PARENTS[k]
     if k in aliases:return aliases[k]
     if k in KNOWN:return KNOWN[k]
+    # Match explicitly documented aliases embedded in historical prose.
+    for alias,name in sorted(SHORT.items(),key=lambda x:-len(x[0])):
+        if len(alias)<12:continue
+        if re.search(r"(?<!\w)"+re.escape(alias)+r"(?!\w)",k) and not re.search(r"\b(?:university|college|school)\s+and\s+",k):return name
     # Match an institution in a surrounding phrase only at word boundaries.
     # Do not collapse distinct campuses or similarly named independent colleges.
     for key,name in sorted(KNOWN.items(),key=lambda x:-len(x[0])):
@@ -376,9 +424,19 @@ def current_directory(expected):
         report["unmatched"]=list(cohort)
         return result,report
     # Biographies begin with uppercase name and party and end at a blank line.
-    for match in re.finditer(r"(?m)^[ \t]*([A-Z][A-Z .,'’\"()\-]+?),\s+(?:Republican|Democrat|Independent|Nonpartisan)\b[^\n]*(?:\n(?![ \t]*\n)[^\n]+)*",raw):
-        block=" ".join(match[0].split())
-        if "education:" not in block.lower() and "born" not in block.lower():continue
+    # Congressional Directory uses uppercase full-name headings, followed by
+    # a multiline paragraph. Read until the first blank line, not across it.
+    raw=raw.replace("\r\n","\n").replace("\r","\n")
+    raw=re.sub(r"(?m)^\s*\[Page \d+\]\s*$","",raw)
+    # Normalize Unicode punctuation and preserve line breaks.
+    raw=unicodedata.normalize("NFKC",raw)
+    headings=re.compile(r"(?m)^[ \t]*([A-Z][A-Z .,'’\"()\-]+?),[ \t]*(?:Republican|Democrat(?:ic)?|Independent|Nonpartisan)\b")
+    candidates=list(headings.finditer(raw))
+    report["candidate_headings"]=len(candidates)
+    report["ambiguous"]=[]
+    for match in candidates:
+        tail=raw[match.start():]
+        block=" ".join(re.split(r"\n[ \t]*\n",tail,maxsplit=1)[0].split())
         name=match[1]
         ts=set(tokens(name))
         birth=re.search(r"\bborn\b[^;]{0,180}\b(19\d{2}|20\d{2})\b",block,re.I)
@@ -393,7 +451,9 @@ def current_directory(expected):
             by=m.get("bio",{}).get("birthday","")[:4]
             if birth and by and birth[1]!=by:continue
             hits.append(id)
-        if len(hits)!=1:continue
+        if len(hits)!=1:
+            if len(hits)>1:report["ambiguous"].append({"heading":name,"ids":hits})
+            continue
         id=hits[0]
         edu=re.search(r"\beducation:\s*(.*?)(?=;\s*(?:professional history|military service|election history|family|religion|awards|public service|organizations|married|political history)\s*:|$)",block,re.I)
         if not edu:continue
