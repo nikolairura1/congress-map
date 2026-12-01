@@ -225,6 +225,8 @@ def clean_school(s):
     s=re.sub(r"\s+(?:where|and was|and became|and received|and graduated|and commenced|and began|and afterwards|but left|until|before returning|for a time)\b.*$","",s,flags=re.I)
     s=re.sub(r"^(?:the\s+)?(?:common|public|private|rural|district|local) schools?\s+and\s+(?:the\s+)?","",s,flags=re.I)
     return s.strip(" ,.;")
+from functools import lru_cache
+@lru_cache(maxsize=50000)
 def identity(s):
     s=clean_school(s)
     k=canonical_key(s)
@@ -351,8 +353,9 @@ def add_logos(institutions):
     # Prefer Commons seals, then arms, then logos. No fuzzy name guessing.
     from urllib.parse import urlencode, unquote
     import time
-    keys=sorted(institutions,key=lambda k:(not bool(institutions[k].get("conferences") or institutions[k]["name"] in T14),-institutions[k]["count"]))
-    for start in range(0,min(len(keys),600),35):
+    keys=sorted((k for k in institutions if not institutions[k].get("logo")),key=lambda k:(not bool(institutions[k].get("conferences") or institutions[k]["name"] in T14),-institutions[k]["count"]))
+    for start in range(0,min(len(keys),280),35):
+        print("Insignia lookup batch",start//35+1,flush=True)
         batch=keys[start:start+35]
         values=" ".join(json.dumps(institutions[k]["name"],ensure_ascii=False)+"@en" for k in batch)
         query="""SELECT DISTINCT ?name ?item ?seal ?arms ?logo WHERE {
@@ -365,9 +368,9 @@ def add_logos(institutions):
         }"""
         try:
             req=urllib.request.Request("https://query.wikidata.org/sparql?"+urlencode({"query":query,"format":"json"}),headers={"User-Agent":"CongressAtlas/1.0 (https://github.com/nikolairura1/congress-map)","Accept":"application/sparql-results+json"})
-            with urllib.request.urlopen(req,timeout=18) as resp: rows=json.load(resp)["results"]["bindings"]
+            with urllib.request.urlopen(req,timeout=6) as resp: rows=json.load(resp)["results"]["bindings"]
         except Exception as exc:
-            print("Logo lookup stopped:",str(exc),flush=True)
+            print("Logo lookup batch unavailable:",str(exc),flush=True)
             continue
         grouped={}
         for row in rows:
@@ -404,7 +407,7 @@ def refresh_missing(bios, expected):
     # Retrieve official House historical profiles using stable IDs when provided.
     # The two regression cases have independently verified official sources.
     from html.parser import HTMLParser
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     from html import unescape
     class Text(HTMLParser):
         def __init__(self):super().__init__();self.parts=[]
@@ -415,7 +418,7 @@ def refresh_missing(bios, expected):
         try:
             url=f"https://bioguide.congress.gov/search/bio/{id}.json"
             req=urllib.request.Request(url,headers={"User-Agent":"CongressAtlas/1.0","Accept":"application/json"})
-            with urllib.request.urlopen(req,timeout=10) as f: profile=json.load(f)
+            with urllib.request.urlopen(req,timeout=4) as f: profile=json.load(f)
             bio=profile.get("profileText")
             if isinstance(bio,str) and bio.strip():return id,bio
         except Exception:pass
@@ -430,7 +433,7 @@ def refresh_missing(bios, expected):
         url=f"https://history.house.gov/People/Detail/{h}" if h else fallback
         try:
             req=urllib.request.Request(url,headers={"User-Agent":"CongressAtlas/1.0"})
-            with urllib.request.urlopen(req,timeout=12) as res: raw=res.read().decode("utf-8","replace")
+            with urllib.request.urlopen(req,timeout=5) as res: raw=res.read().decode("utf-8","replace")
             parser=Text();parser.feed(raw)
             txt=" ".join(" ".join(parser.parts).split())
             match=re.search(r"Concise Biography\s+(.+?)(?:\s+(?:Bibliography|Research Collections|Cite This Page|Additional Resources)\b)",txt,re.I)
@@ -439,9 +442,12 @@ def refresh_missing(bios, expected):
         return id,None
     pending=[(id,m) for id,m in expected.items() if not bios.get(id)]
     print("Missing biographies eligible for official refresh:",len(pending),flush=True)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for id,bio in pool.map(fetch,pending):
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        jobs=[pool.submit(fetch,item) for item in pending]
+        for n,job in enumerate(as_completed(jobs),1):
+            id,bio=job.result()
             if bio:bios[id]=bio
+            if n%10==0 or n==len(jobs):print("Biography refresh",n,"/",len(jobs),flush=True)
     # Minimal official-source regression fixtures also cover missing snapshot entries.
     verified={
        "K000403":"graduated from Ypsilanti High School, Ypsilanti, Mich., 1987; B.S., Brigham Young University, Provo, Utah, 1994; M.D., Michigan State University, East Lansing, Mich., 1998; J.D., Brigham Young University, Provo, Utah, 2007",
@@ -562,7 +568,7 @@ def structured_fallback(ids):
         }"""
         try:
             req=urllib.request.Request("https://query.wikidata.org/sparql?"+urlencode({"query":query,"format":"json"}),headers={"User-Agent":"CongressAtlas/1.0 (https://github.com/nikolairura1/congress-map)","Accept":"application/sparql-results+json"})
-            with urllib.request.urlopen(req,timeout=25) as f: data=json.load(f)["results"]["bindings"]
+            with urllib.request.urlopen(req,timeout=8) as f: data=json.load(f)["results"]["bindings"]
         except Exception as exc:
             print("Structured education lookup failed",exc,flush=True);continue
         for x in data:
@@ -604,8 +610,10 @@ def main():
     statuses={}
     cohort=coverage["matched"]+coverage["unmatched"]
     unresolved=[id for id in cohort if education_status(bios.get(id,""),supplement(id,merge_rows(parse(bios.get(id,"")),directory_rows(directory.get(id,"")))))["status"] not in ("college_documented","no_college_documented")]
+    print("Looking up structured education leads:",len(unresolved),flush=True)
     secondary=structured_fallback(unresolved)
-    for id in expected:
+    for n,id in enumerate(expected,1):
+        if n%1000==0:print("Education extraction",n,"/",len(expected),flush=True)
         bio=bios.get(id,"")
         education=supplement(id,merge_rows(parse(bio),directory_rows(directory.get(id,""))))
         records[id]=education
@@ -651,6 +659,16 @@ def main():
     for sample,want in {"William & Mary":"William & Mary","William and Mary College in Williamsburg":"William & Mary","Dartmouth Medical School":"Dartmouth College","University of Pennsylvania in Philadelphia":"University of Pennsylvania","University of Virginia at Charlottesville":"University of Virginia"}.items():
         assert identity(sample)==want,(sample,identity(sample),want)
     assert level({"school":"Dartmouth Medical School"})=="medicine"
+    # Reuse durable cached logos first, then attempt a bounded optional lookup.
+    try:
+        prior=json.loads((OUT/"institutions.json").read_text())
+        for key,i in institutions.items():
+            for prop in ("logo","logo_source","logo_type","wikidata"):
+                if prop in prior.get(key,{}):i[prop]=prior[key][prop]
+    except (OSError,ValueError):pass
+    print("Core records ready; saving before optional insignia enrichment",flush=True)
+    for name,obj in [("members",records),("statuses",statuses),("institutions",institutions),("conferences",CONFERENCES),("law_groups",{"T14":T14})]:
+        (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
     add_logos(institutions)
     from urllib.parse import quote
     for key,filename in {"columbia university":"ColumbiaSeal.png","university of virginia":"University of Virginia seal.svg","university of arkansas":"University of Arkansas seal.svg","university of mississippi":"University of Mississippi Full Logo.svg"}.items():
