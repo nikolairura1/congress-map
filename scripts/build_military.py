@@ -26,7 +26,7 @@ WARS={
 "World War I":r"\b(?:World War (?:I(?!I)|1|One)|First World War|Great War)\b",
 "World War II":r"\b(?:World War (?:II|2|Two)|Second World War)\b",
 "Korean War":r"\b(?:Korean War|Korean conflict)\b",
-"Vietnam War":r"\b(?:Vietnam War|Vietnam conflict|served in Vietnam)\b",
+"Vietnam War":r"\b(?:Vietnam War|Vietnam conflict|(?:served|deployed|stationed|fought|combat|tours? of duty|duty|service) (?:in|to|during) (?:South )?Vietnam|(?:South )?Vietnam veteran|(?:South )?Vietnam,? (?:19[4567]\\d))\b",
 "Gulf War":r"\b(?:Persian Gulf War|Gulf War|Operation Desert Storm|Operation Desert Shield)\b",
 "War in Afghanistan":r"\b(?:Afghanistan War|War in Afghanistan|Operation Enduring Freedom|served in Afghanistan|deployed to Afghanistan)\b",
 "Iraq War":r"\b(?:Iraq War|War in Iraq|Operation Iraqi Freedom|served in Iraq|deployed to Iraq)\b",
@@ -52,6 +52,7 @@ def parse_service(bio,source):
             for name,p in [("United States Army",r"\b(?:served|enlisted|commissioned) (?:in|into|with) (?:the )?army\b"),("United States Navy",r"\b(?:served|enlisted|commissioned) (?:in|into|with) (?:the )?navy\b")]:
                 if re.search(p,clause,re.I):branches.append(name)
         wars=[name for name,p in WARS.items() if re.search(p,clause,re.I)]
+        if branches and re.search(r"\b(?:South )?Vietnam\b",clause,re.I) and not re.search(r"\b(?:opposed|protested|against|committee|visited|ambassador|negotiat)\b",clause,re.I) and "Vietnam War" not in wars: wars.append("Vietnam War")
         if not branches and not wars:continue
         if not branches:branches=["Branch unspecified"]
         # Only explicitly military contexts count; a congressional committee or
@@ -81,6 +82,15 @@ def parse_service(bio,source):
                         if entry not in rows:rows.append(entry)
             elif row not in rows:rows.append(row)
     return rows
+# Explicit conflict records for well-documented congressional veterans.
+# Biographical Directory identities, not estimates based on overlapping service years.
+VIETNAM_VERIFIED={
+    "M000303":("United States Navy",1967,1973), # John McCain
+    "K000148":("United States Navy",1968,1969), # John Kerry
+    "W000803":("United States Marine Corps",1969,1970), # Jim Webb
+    "H000067":("United States Army",1967,1968), # Chuck Hagel
+}
+VIETNAM_NAMES={"M000303":"john mccain","K000148":"john kerry","W000803":"james webb","H000067":"chuck hagel"}
 def mname(m):return (m["name"].get("first","")+" "+m["name"].get("last","")).lower()
 def build_military(bios,expected,out,directory=None):
     directory=directory or {}
@@ -94,6 +104,10 @@ def build_military(bios,expected,out,directory=None):
         if mname(expected[id])=="keith self":
             for row in parse_service("United States Army, 1975-1999, 2002-2003","https://history.house.gov/People/Detail/25769822999"):
                 if not any(r["branch"]==row["branch"] and r.get("start_year")==row.get("start_year") for r in rows):rows.append(row)
+        if id in VIETNAM_VERIFIED and mname(expected[id])==VIETNAM_NAMES[id]:
+            branch,start,end=VIETNAM_VERIFIED[id]
+            if not any("Vietnam War" in r["wars"] for r in rows):
+                rows.append({"branch":branch,"wars":["Vietnam War"],"start_year":start,"end_year":end,"evidence":"Documented Vietnam service; consult congressional biography for details.","source":"https://bioguide.congress.gov/search/bio/"+id})
         records[id]=rows
         statuses[id]="documented" if rows else "explicit_no_service" if NEG.search(bio) else "not_documented" if bio else "missing_biography"
         for b in {r["branch"] for r in rows}:counts[b]+=1
@@ -101,6 +115,7 @@ def build_military(bios,expected,out,directory=None):
     index={"branches":[{"name":b,"count":counts[b]} for b in BRANCHES],"wars":[{"name":w,"count":war_counts[w]} for w in WARS]}
     assert len(parse_service("United States Army, 1975-1999, 2002-2003","test"))==2
     assert parse_service("served in the United States Navy, 1958-1981, during the Vietnam War","test")[0]["wars"]==["Vietnam War"]
+    assert "Vietnam War" in parse_service("served in the United States Army in Vietnam, 1967-1968","test")[0]["wars"]
     assert not parse_service("graduated from the United States Naval Academy, 1958","test")
     assert not parse_service("member of the Committee on Armed Services during World War II","test")
     assert parse_service("enlisted in the Union Army in 1861","test")[0]["branch"]=="Union Army"
