@@ -9,7 +9,7 @@ const codes="AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI M
 const states=new Map(names.map((n,i)=>[n.toLowerCase(),codes[i]]));
 const stateCode=s=>states.get(String(s).toLowerCase())||String(s).toUpperCase();
 const colors={Democrat:"#577aa8",Republican:"#b65b53",Whig:"#c1a057",Federalist:"#8276a6","Democratic-Republican":"#73966c",Independent:"#9c8b65"};
-let chamber="rep",members=[],generation=0,cache=new Map(),active=[],selected=null;
+let chamber="rep",members=[],generation=0,cache=new Map(),active=[],selected=null,historicalOpenings={};
 const today=()=>new Date().toISOString().slice(0,10);
 const beginning=c=>c===73?"1933-03-04":c>=74?(1935+2*(c-74))+"-01-03":(1789+2*(c-1))+"-03-04";
 function congress(d){let c=1;while(c<200&&beginning(c+1)<=d)c++;return c;}
@@ -27,11 +27,11 @@ function updateSession(d,c){
  const el=$("session");if(!el)return;
  const range=lame[c];const i=chamber==="rep"&&range?.length===4?2:0;
  const isLame=range?.[i]&&range[i]<=d&&d<=range[i+1];
- const opening=members.flatMap(m=>m.terms||[]).some(t=>t.type===chamber&&t.legal_start&&t.legal_start<=d&&d<t.start);
+ const opening=(chamber==="rep"&&historicalOpenings[c]&&d<historicalOpenings[c])||members.flatMap(m=>m.terms||[]).some(t=>t.type===chamber&&t.legal_start&&t.legal_start<=d&&d<t.start);
  el.textContent=isLame?" · Lame-duck session":opening?" · Before opening meeting":"";
- el.title=isLame?"Official Senate historical lame-duck session date range; includes recesses and pro forma meetings.":opening?"Opening oath dates are later than constitutional term commencement.":"";
+ el.title=isLame?"Official Senate historical lame-duck session date range; includes recesses and pro forma meetings.":opening?"The first meeting is later than constitutional term commencement; some legal officeholder start dates are not independently verified.":"";
 }
-function representativeDate(c){return beginning(c);}
+function representativeDate(c){return historicalOpenings[c]||beginning(c); }
 function setDate(d){$("date").value=d>today()?today():d;draw();}
 $("date").max=today();$("date").value=today();$("date").onchange=()=>{if($("date").value)draw();};$("slider").oninput=()=>setDate(representativeDate(Number($("slider").value)));$("prev").onclick=()=>setDate(representativeDate(Math.max(1,congress($("date").value)-1)));$("next").onclick=()=>setDate(representativeDate(Math.min(congress(today()),congress($("date").value)+1)));$("today").onclick=()=>setDate(today());for(const [id,t] of [["house","rep"],["senate","sen"]])$(id).onclick=()=>{chamber=t;$("house").setAttribute("aria-pressed",String(t==="rep"));$("senate").setAttribute("aria-pressed",String(t==="sen"));draw();};
-Promise.all(["legislators-current.json","legislators-historical.json"].map(x=>json(base+x))).then(all=>{const merged=new Map();for(const m of all.flat()){const id=m.id.bioguide;if(!merged.has(id)){merged.set(id,m);continue;}const old=merged.get(id);const terms=new Map([...old.terms,...m.terms].map(t=>[[t.type,t.state,t.district,t.start,t.end].join(":"),t]));merged.set(id,{...m,terms:[...terms.values()]});}members=[...merged.values()];$("slider").max=congress(today());draw();}).catch(e=>{$("status").textContent="Unable to retrieve congressional membership: "+e.message;});
+Promise.all(["legislators-current.json","legislators-historical.json","membership-audit.json"].map(x=>json(base+x))).then(([current,historical,audit])=>{historicalOpenings=audit.historical_house_openings||{};const all=[current,historical];const merged=new Map();for(const m of all.flat()){const id=m.id.bioguide;if(!merged.has(id)){merged.set(id,m);continue;}const old=merged.get(id);const terms=new Map([...old.terms,...m.terms].map(t=>[[t.type,t.state,t.district,t.start,t.end].join(":"),t]));merged.set(id,{...m,terms:[...terms.values()]});}members=[...merged.values()];$("slider").max=congress(today());draw();}).catch(e=>{$("status").textContent="Unable to retrieve congressional membership: "+e.message;});
