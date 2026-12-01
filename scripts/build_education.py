@@ -155,6 +155,8 @@ def parse(bio):
         rec=None
         if degree:
             school=degree[2].strip()
+            if not named(school):
+                school=next((part.strip() for part in clause.split(",")[2:] if named(part.strip())),school)
             rec={"relation":"degree","degree":degree[1],"school":school}
         elif action:
             school=re.split(r",|\s+in\s+\d{4}|\s+from\s+\d{4}|\s+and\s+(?:was|became|graduated|studied|attended|received)\b",action[2],1)[0]
@@ -189,7 +191,7 @@ def add_logos(institutions):
     # Prefer Commons seals, then arms, then logos. No fuzzy name guessing.
     from urllib.parse import urlencode, unquote
     import time
-    keys=sorted(institutions,key=lambda k:-institutions[k]["count"])
+    keys=sorted(institutions,key=lambda k:(not bool(institutions[k].get("conferences") or institutions[k]["name"] in T14),-institutions[k]["count"]))
     for start in range(0,min(len(keys),600),35):
         batch=keys[start:start+35]
         values=" ".join(json.dumps(institutions[k]["name"],ensure_ascii=False)+"@en" for k in batch)
@@ -206,7 +208,7 @@ def add_logos(institutions):
             with urllib.request.urlopen(req,timeout=18) as resp: rows=json.load(resp)["results"]["bindings"]
         except Exception as exc:
             print("Logo lookup stopped:",str(exc),flush=True)
-            break
+            continue
         grouped={}
         for row in rows:
             k=norm(row["name"]["value"])
@@ -250,8 +252,13 @@ def refresh_missing(bios, expected):
     def fetch(item):
         id,m=item
         h=m.get("id",{}).get("house_history")
-        if not h:return id,None
-        url=f"https://history.house.gov/People/Detail/{h}"
+        # Try the stable House History listing slug when numeric ID is absent.
+        from urllib.parse import quote
+        last=m["name"]["last"]
+        first=m["name"].get("first","")
+        slug=quote(f"{last.upper()}, {first} ({id})",safe="")
+        fallback=f"https://history.house.gov/People/Listing/{last[0].upper()}/{slug}/"
+        url=f"https://history.house.gov/People/Detail/{h}" if h else fallback
         try:
             req=urllib.request.Request(url,headers={"User-Agent":"CongressAtlas/1.0"})
             with urllib.request.urlopen(req,timeout=12) as res: raw=res.read().decode("utf-8","replace")
@@ -261,13 +268,14 @@ def refresh_missing(bios, expected):
             if match and len(match[1])>100 and m["name"]["last"].casefold() in match[1].casefold():return id,match[1]
         except Exception:pass
         return id,None
-    pending=[(id,m) for id,m in expected.items() if not bios.get(id) and m.get("id",{}).get("house_history")]
+    pending=[(id,m) for id,m in expected.items() if not bios.get(id) and any(t["type"]=="rep" for t in m["terms"])]
     print("Missing biographies eligible for official refresh:",len(pending),flush=True)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for id,bio in pool.map(fetch,pending[:300]):
+        for id,bio in pool.map(fetch,pending):
             if bio:bios[id]=bio
     # Minimal official-source regression fixtures also cover missing snapshot entries.
     verified={
+       "K000403":"graduated from Ypsilanti High School, Ypsilanti, Mich., 1987; B.S., Brigham Young University, Provo, Utah, 1994; M.D., Michigan State University, East Lansing, Mich., 1998; J.D., Brigham Young University, Provo, Utah, 2007",
        "C001098":"graduated Princeton University, B.A., 1992; graduated Harvard University, J.D., 1995",
        "R000622":"graduated from Union-Endicott High School; B.A., College of William and Mary, Williamsburg, Va., 2003; J.D., Harvard University, Cambridge, Mass., 2007"
     }
@@ -317,7 +325,7 @@ def main():
         for name in schools:
             i=institutions.setdefault(norm(name),{"name":name,"aliases":[],"count":0,"levels":[],"subdivisions":[],"conferences":[]})
             if conference not in i["conferences"]:i["conferences"].append(conference)
-    for id,schools in {"C001098":{"Princeton University","Harvard University"},"R000622":{"William & Mary","Harvard University"}}.items():
+    for id,schools in {"K000403":{"Brigham Young University","Michigan State University"},"V000137":{"Ohio State University","Yale University"},"C001098":{"Princeton University","Harvard University"},"R000622":{"William & Mary","Harvard University"}}.items():
         if id in expected:assert schools.issubset({e["institution"] for e in records[id]}), (id,records[id])
     for name in T14:
         institutions.setdefault(norm(name),{"name":name,"aliases":[],"count":0,"levels":[],"subdivisions":[],"conferences":[]})
@@ -328,9 +336,11 @@ def main():
     assert any(e["institution"]=="University of Texas at Austin" and e["level"]=="law" and e.get("year")==1967 for e in kh),kh
     add_logos(institutions)
     from urllib.parse import quote
-    for key,filename in {"columbia university":"ColumbiaSeal.png","university of virginia":"University of Virginia seal.svg"}.items():
+    for key,filename in {"columbia university":"ColumbiaSeal.png","university of virginia":"University of Virginia seal.svg","university of arkansas":"University of Arkansas seal.svg","university of mississippi":"University of Mississippi Full Logo.svg"}.items():
         if key in institutions:
             institutions[key].update(logo="https://commons.wikimedia.org/wiki/Special:FilePath/"+quote(filename,safe="")+"?width=96",logo_source="https://commons.wikimedia.org/wiki/File:"+quote(filename,safe=""),logo_type="seal")
+    (OUT/"missing-logos.json").write_text(json.dumps([{"name":i["name"],"count":i["count"]} for i in institutions.values() if not i.get("logo")],indent=2))
+    (OUT/"missing-biographies.json").write_text(json.dumps([{"id":id,"name":expected[id]["name"]} for id,s in statuses.items() if s["status"]=="missing_biography"],indent=2))
     count["institutions_with_logos"]=sum("logo" in i for i in institutions.values())
     for name,obj in [("members",records),("statuses",statuses),("institutions",institutions),("conferences",CONFERENCES),("law_groups",{"T14":T14}),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
