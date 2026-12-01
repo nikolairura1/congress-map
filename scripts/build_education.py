@@ -62,6 +62,56 @@ def level(e):
     if d.startswith("m") or d in ("phd","scd") or re.search(r"graduate school|business school|divinity school",s):return "graduate"
     return "unspecified"
 
+
+# Conference names supply an explicit vocabulary, not a fuzzy university match.
+KNOWN={norm(s):s for schools in CONFERENCES.values() for s in schools}
+KNOWN.update({norm(v):v for v in PARENTS.values()})
+KNOWN.update({norm(v):v for v in aliases.values()})
+SHORT={"harvard":"Harvard University","yale":"Yale University","princeton":"Princeton University","columbia university":"Columbia University","penn state":"Pennsylvania State University","lsu":"Louisiana State University","texas a&m":"Texas A&M University","university of north carolina at chapel hill":"University of North Carolina","university of michigan at ann arbor":"University of Michigan","university of illinois at urbana-champaign":"University of Illinois","university of wisconsin at madison":"University of Wisconsin","university of nebraska at lincoln":"University of Nebraska","university of tennessee at knoxville":"University of Tennessee","university of missouri at columbia":"University of Missouri","university of colorado at boulder":"University of Colorado","rutgers college":"Rutgers University","brown college":"Brown University"}
+def clean_school(s):
+    s=re.sub(r"\s+"," ",s).strip(" ,.;")
+    s=re.sub(r"\s+(?:in\s+|from\s+)?(?:17|18|19|20)\d{2}.*$","",s)
+    s=re.sub(r"\s+(?:where|and was|and became|and received|and graduated|until|before returning)\b.*$","",s,flags=re.I)
+    return s.strip(" ,.;")
+def identity(s):
+    s=clean_school(s)
+    k=norm(s)
+    if k in SHORT:return SHORT[k]
+    if k in PARENTS:return PARENTS[k]
+    if k in aliases:return aliases[k]
+    if k in KNOWN:return KNOWN[k]
+    # Match an institution in a surrounding phrase only at word boundaries.
+    # Do not collapse distinct campuses or similarly named independent colleges.
+    for key,name in sorted(KNOWN.items(),key=lambda x:-len(x[0])):
+        if re.search(r"(?<!\w)"+re.escape(key)+r"(?!\w)",k):
+            tail=k.split(key,1)[1].strip()
+            if re.match(r"^(?:at|in|-)\s+[a-z]",tail) and not re.match(r"^(?:at|in)\s+(?:the|law|medicine|business|graduate|school|college)\b",tail):continue
+            return name
+    # Generic discipline preceding an explicitly named university.
+    m=re.search(r"\b(?:at|in|of)\s+(?:the\s+)?((?:University|College) of [A-Z][\w &'’-]+|[A-Z][\w &'’-]+ (?:University|College))$",s)
+    if m:return parent(m.group(1))
+    return parent(s)
+def subdivision(e):
+    s=e["school"]
+    k=norm(s)
+    u=e["institution"]
+    # Preserve only identifiable named schools; otherwise use a level category.
+    for pattern,label in [
+       (r"\blaw (?:school|center)\b|\b(?:school|college) of law\b","Law School"),
+       (r"\bbusiness school\b|\bwharton\b|\b(?:school|college) of business\b|\bgraduate school of business","Business School"),
+       (r"\bmedical school\b|\b(?:school|college) of medicine\b","Medical School"),
+       (r"\bdental school\b|\bschool of dentistry\b","Dental School"),
+       (r"\bdivinity school\b|\bschool of theology\b","Divinity School"),
+       (r"\bschool of education\b|\bteachers college\b","School of Education"),
+       (r"\bschool of engineering\b|\bcollege of engineering\b","School of Engineering")]:
+        if re.search(pattern,k):return label
+    if e["level"]=="law":return "Law School"
+    if e["level"]=="medicine":return "Medical / Dental studies"
+    if e["level"]=="graduate":return "Graduate studies"
+    if e["level"]=="undergraduate":return "Undergraduate"
+    if k in ("harvard college","yale college"):return "Undergraduate"
+    return ""
+
 def named(s):
     return bool(re.search(SCHOOL,s,re.I) and re.search(r"[A-Z][a-z]",s) and not re.fullmatch(r"(?:public|private|common|district|local|country|rural|high|grammar|elementary|secondary|preparatory|law|medical|business|normal) schools?",s,re.I))
 def parse(bio):
@@ -85,16 +135,17 @@ def parse(bio):
             rec={"relation":"faculty","school":school}
         if rec is None or not named(rec["school"]): continue
         if re.search(r"honorary|honoris causa",clause,re.I): rec["relation"]="honorary"
-        school=rec["school"].strip(" ,.;")
+        school=clean_school(rec["school"])
         rec["school"]=school
-        rec["institution"]=parent(canonical(school))
+        rec["institution"]=identity(school)
         rec["level"]=level(rec)
+        rec["subdivision"]=subdivision(rec)
         rec["evidence"]=clause
         years=re.findall(r"\b(?:17|18|19|20)\d{2}\b",clause)
         if len(years)==1: rec["year"]=int(years[0])
         elif len(years)>1 and re.search(r"\b"+years[0]+r"\s*[-–]\s*(?:19|20|18|17)?\d{2,4}",clause):
             rec["start_year"]=int(years[0])
-        key=(norm(rec["institution"]),rec["relation"],rec.get("degree"),rec.get("year"),rec.get("start_year"))
+        key=(norm(rec["institution"]),rec["subdivision"],rec["relation"],rec.get("degree"),rec.get("year"),rec.get("start_year"))
         if key not in seen: result.append(rec);seen.add(key)
     return result
 
@@ -164,14 +215,20 @@ def main():
             i=institutions.setdefault(key,{"name":e["institution"],"aliases":set(),"count":0})
             i["aliases"].add(e["school"]);i["count"]+=1
             i.setdefault("levels",set()).add(e["level"])
+            if e["subdivision"]:i.setdefault("subdivisions",set()).add(e["subdivision"])
     if len(records)<10000: raise RuntimeError(f"Incomplete biography source: {len(records)}")
     for i in institutions.values():
         i["aliases"]=sorted(i["aliases"])
         i["levels"]=sorted(i["levels"])
+        i["subdivisions"]=sorted(i.get("subdivisions",[]))
         i["conferences"]=[name for name,schools in CONFERENCES.items() if norm(i["name"]) in {norm(s) for s in schools}]
+    for conference,schools in CONFERENCES.items():
+        for name in schools:
+            i=institutions.setdefault(norm(name),{"name":name,"aliases":[],"count":0,"levels":[],"subdivisions":[],"conferences":[]})
+            if conference not in i["conferences"]:i["conferences"].append(conference)
     add_logos(institutions)
     count["institutions_with_logos"]=sum("logo" in i for i in institutions.values())
-    for name,obj in [("members",records),("institutions",institutions),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
+    for name,obj in [("members",records),("institutions",institutions),("conferences",CONFERENCES),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
     print(dict(count),"institutions",len(institutions),flush=True)
 if __name__=="__main__": main()
