@@ -38,6 +38,7 @@ function roster(d){
 let education={}, educationStatuses={}, institutions={}, conferences={}, lawGroups={}, selectedSchool="", selectedEntry=null;
 const keyOf=s=>String(s).normalize("NFKC").trim().toLowerCase();
 function affiliation(e,date){
+ if(e.verification==="unverified_secondary")return false;
  if(!["degree","graduated","attendance","faculty"].includes(e.relation))return false;
  const year=e.start_year||e.year;
  return year&&year<Number(date.slice(0,4));
@@ -63,7 +64,7 @@ function renderEducation(info,id,date){
  const inst=institutions[keyOf(e.institution)];
  if(inst?.logo){const link=document.createElement("a");link.href=inst.logo_source||inst.logo;link.target="_blank";link.rel="noopener";link.title="Insignia source and licensing";const img=document.createElement("img");img.src=inst.logo;img.alt=inst.name+" insignia";img.loading="lazy";img.onerror=()=>link.remove();link.append(img);line.append(link);}
  const label=document.createElement("span");const year=e.start_year||e.year;
- label.textContent=e.institution+(e.school!==e.institution?" ("+e.school+")":"")+" · "+(e.degree||e.relation)+(year?" · "+year:" · date unknown")+(year&&year>=Number(date.slice(0,4))?" (not established by selected date)":"");label.title=e.evidence;line.append(label);if(e.source){const source=document.createElement("a");source.href=e.source;source.textContent="Source";source.target="_blank";source.rel="noopener";line.append(source);}block.append(line);}
+ label.textContent=e.institution+(e.school!==e.institution?" ("+e.school+")":"")+" · "+(e.degree||e.relation)+(year?" · "+year:" · date unknown")+(year&&year>=Number(date.slice(0,4))?" (not established by selected date)":"");if(e.verification==="unverified_secondary")label.textContent+=" · Unverified secondary-source lead";label.title=e.evidence;line.append(label);if(e.source){const source=document.createElement("a");source.href=e.source;source.textContent="Source";source.target="_blank";source.rel="noopener";line.append(source);}block.append(line);}
  info.append(block);
 }
 const searchNorm=s=>keyOf(s).replace(/[^a-z0-9 ]/g,"").replace(/\s+/g," ");
