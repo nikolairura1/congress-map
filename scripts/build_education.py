@@ -522,7 +522,7 @@ def current_directory(expected):
     report["matched"]=sorted(result)
     report["unmatched"]=sorted(set(cohort)-set(result))
     print("119th directory matches",len(result),"of",len(cohort),flush=True)
-    return result,report
+    return result,report,military_fields
 def directory_rows(text):
     # Parse only the education field. Degree-less institution mentions remain
     # attendance, rather than inventing a degree or graduation.
