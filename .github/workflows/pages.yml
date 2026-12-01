@@ -88,10 +88,33 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/education
-          key: education-${{ hashFiles('scripts/build_education.py', 'data/legislators-*.json') }}
-      - name: Build education index
-        continue-on-error: true
-        run: test -s data/education/members.json && test -s data/education/institutions.json && test -s data/education/119th-coverage.json || python scripts/build_education.py
+          key: education-${{ hashFiles('scripts/build_education.py', 'scripts/build_military.py', 'data/legislators-*.json') }}
+      - name: Build education and military indexes
+        run: |
+          for f in members institutions conferences statuses law_groups 119th-coverage military-members military-statuses military-institutions military-audit; do
+            if ! test -s "data/education/$f.json"; then
+              python -u scripts/build_education.py
+              break
+            fi
+          done
+      - name: Verify affiliation data before deployment
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          p=pathlib.Path("data/education")
+          def load(name): return json.loads((p/(name+".json")).read_text())
+          education=load("members"); military=load("military-members")
+          assert len(education)>=10000 and len(military)>=10000, "Missing member indexes"
+          assert set(education)==set(military), "Member indexes disagree"
+          assert sum(bool(v) for v in education.values())>=1000, "Education extraction collapsed"
+          assert sum(bool(v) for v in military.values())>=100, "Military extraction collapsed"
+          assert set(load("statuses"))==set(education)
+          assert set(load("military-statuses"))==set(military)
+          for name in ("institutions","conferences","law_groups","military-institutions","119th-coverage","military-audit"):
+              assert load(name), "Empty "+name
+          assert {"Princeton University","Harvard University"}.issubset({r["institution"] for r in education["C001098"]})
+          print("Verified",len(education),"members; education",sum(bool(v) for v in education.values()),"military",sum(bool(v) for v in military.values()),flush=True)
+          PY
       - run: node --check app.js
       - run: mkdir site && cp index.html style.css app.js site/ && cp -r data site/ && base64 -d assets/liberty.webp.b64 > site/liberty.webp
       - uses: actions/upload-pages-artifact@v3
