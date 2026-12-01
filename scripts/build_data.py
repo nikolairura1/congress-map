@@ -15,7 +15,11 @@ with tempfile.TemporaryDirectory() as tmp:
         if not re.search(r"\d_to_\d+\.geojson$",path.name): continue
         frame = gpd.read_file(path).to_crs("EPSG:4326")
         frame.geometry = frame.geometry.simplify(0.002, preserve_topology=True)
-        for feature in json.loads(frame.to_json())["features"]:
+        # Retain only the fields used by the atlas before JSON serialization.
+        # Source metadata includes pandas Timestamp values.
+        frame = frame.rename(columns={k:k.lower() for k in frame.columns if k != frame.geometry.name})
+        frame = frame[["startcong","endcong","statename","district",frame.geometry.name]]
+        for feature in json.loads(frame.to_json(drop_id=True))["features"]:
             p = {k.lower():v for k,v in feature["properties"].items()}
             start,end = int(p["startcong"]),int(p["endcong"])
             state = p.get("statename")
