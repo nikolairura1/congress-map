@@ -9,13 +9,32 @@ const codes="AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI M
 const states=new Map(names.map((n,i)=>[n.toLowerCase(),codes[i]]));
 const stateCode=s=>states.get(String(s).toLowerCase())||String(s).toUpperCase();
 const colors={Democrat:"#577aa8",Republican:"#b65b53",Whig:"#c1a057",Federalist:"#8276a6","Democratic-Republican":"#73966c",Independent:"#9c8b65"};
-let chamber="rep",members=[],generation=0,cache=new Map(),active=[],selected=null,historicalOpenings={};
+let chamber="rep",members=[],generation=0,cache=new Map(),active=[],selected=null,historicalOpenings={},senateReference={};
 const today=()=>new Date().toISOString().slice(0,10);
 const beginning=c=>c===73?"1933-03-04":c>=74?(1935+2*(c-74))+"-01-03":(1789+2*(c-1))+"-03-04";
 function congress(d){let c=1;while(c<200&&beginning(c+1)<=d)c++;return c;}
 function party(t,d){const changes=(t.party_affiliations||[]).filter(a=>a.start<=d).sort((a,b)=>b.start.localeCompare(a.start));return changes[0]?.party||t.party||"Unknown";}
 function full(m){return m.name.official_full||[m.name.first,m.name.middle,m.name.last,m.name.suffix].filter(Boolean).join(" ");}
-function roster(d){return members.flatMap(m=>(m.terms||[]).filter(t=>t.type===chamber&&(t.legal_start||t.start)<=d&&d<t.end).map(t=>({m,t,p:party(t,d)})));}
+function roster(d){
+ const rows=members.flatMap(m=>(m.terms||[]).filter(t=>t.type===chamber&&(t.legal_start||t.start)<=d&&d<t.end).map(t=>({m,t,p:party(t,d)})));
+ if(chamber!=="sen")return rows;
+ const byId=new Map(members.map(m=>[m.id.bioguide,m]));
+ for(const [state,refs] of Object.entries(senateReference)){
+   const present=new Set(rows.filter(x=>x.t.state===state).map(x=>x.m.id.bioguide));
+   for(const ref of refs){
+     if(!(ref.start<=d&&(!ref.end||d<ref.end))||present.has(ref.id))continue;
+     const m=byId.get(ref.id);
+     if(!m)continue;
+     // Only supplement missing people, not remove source members at uncertain transition dates.
+     if(present.size>=2)continue;
+     const ts=m.terms.filter(t=>t.type==="sen"&&t.state===state);
+     const nearest=ts.sort((a,b)=>Math.abs(Date.parse(a.start)-Date.parse(d))-Math.abs(Date.parse(b.start)-Date.parse(d)))[0];
+     const t={type:"sen",state,start:ref.start,end:ref.end||"Present",reference_source:ref.source,party:nearest?.party||"Unknown",party_affiliations:nearest?.party_affiliations||[]};
+     rows.push({m,t,p:party(t,d)});present.add(ref.id);
+   }
+ }
+ return rows;
+}
 let education={}, educationStatuses={}, institutions={}, conferences={}, lawGroups={}, selectedSchool="", selectedEntry=null;
 const keyOf=s=>String(s).normalize("NFKC").trim().toLowerCase();
 function affiliation(e,date){
@@ -100,7 +119,7 @@ $("school-input").onkeydown=e=>{if(e.key==="Escape")$("school-results").hidden=t
 $("school-clear").onclick=()=>{selectedEntry=null;selectedSchool="";$("school-input").value="";$("school-count").textContent="";$("school-results").hidden=true;draw();};
 document.addEventListener("click",e=>{if(!e.target.closest(".school-tracker"))$("school-results").hidden=true;});
 Promise.all([json("data/education/members.json"),json("data/education/institutions.json"),json("data/education/conferences.json"),json("data/education/statuses.json"),json("data/education/law_groups.json")]).then(([a,b,c,s,l])=>{education=a;institutions=b;conferences=c;educationStatuses=s;lawGroups=l; $("school-count").textContent="Search universities, schools or conferences";}).catch(()=>{$("school-count").textContent="Education data not available in this deployment.";});
-function card(item){const {m,t,p}=item;const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");p1.textContent=[p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ");info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);renderEducation(info,id,$("date").value);div.append(info);return div;}
+function card(item){const {m,t,p}=item;const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");p1.textContent=[p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ");info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);if(t.reference_source){const src=document.createElement("a");src.href=t.reference_source;src.textContent="Official Senate historical service record";src.target="_blank";src.rel="noopener";info.append(src);}renderEducation(info,id,$("date").value);div.append(info);return div;}
 // House Radio-Television Gallery, updated 2026-11-30; sworn-in dates are
 // documented endpoints, not independently determined legal term dates.
 const houseVacancies=[["FL",1,"2025-01-03","2025-04-02","Matt Gaetz","Did not take office in the 119th Congress"],["FL",6,"2025-01-20","2025-04-02","Mike Waltz","Resignation"],["TX",18,"2025-03-05","2026-02-02","Sylvester Turner","Death"],["AZ",7,"2025-03-13","2025-11-12","Raúl Grijalva","Death"],["VA",11,"2025-05-21","2025-09-10","Gerald Connolly","Death"],["TN",7,"2025-07-20","2025-12-04","Mark Green","Resignation"],["NJ",11,"2025-11-20","2026-04-20","Mikie Sherrill","Resignation"],["GA",14,"2026-01-05","2026-04-14","Marjorie Taylor Greene","Resignation"],["CA",1,"2026-01-06","2026-06-10","Doug LaMalfa","Death"],["CA",14,"2026-04-14","2026-09-02","Eric Swalwell","Resignation"],["TX",23,"2026-04-14",null,"Tony Gonzales","Resignation"],["FL",20,"2026-04-21",null,"Sheila Cherfilus-McCormick","Resignation"],["GA",13,"2026-04-22","2026-09-01","David Scott","Death"],["OK",1,"2026-11-27","2026-11-30","Kevin Hern","Resignation"]];
@@ -122,4 +141,4 @@ function updateSession(d,c){
 function representativeDate(c){return historicalOpenings[c]||beginning(c); }
 function setDate(d){$("date").value=d>today()?today():d;draw();}
 $("date").max=today();$("date").value=today();$("date").onchange=()=>{if($("date").value)draw();};$("slider").oninput=()=>setDate(representativeDate(Number($("slider").value)));$("prev").onclick=()=>setDate(representativeDate(Math.max(1,congress($("date").value)-1)));$("next").onclick=()=>setDate(representativeDate(Math.min(congress(today()),congress($("date").value)+1)));$("today").onclick=()=>setDate(today());for(const [id,t] of [["house","rep"],["senate","sen"]])$(id).onclick=()=>{chamber=t;$("house").setAttribute("aria-pressed",String(t==="rep"));$("senate").setAttribute("aria-pressed",String(t==="sen"));draw();};
-Promise.all(["legislators-current.json","legislators-historical.json","membership-audit.json"].map(x=>json(base+x))).then(([current,historical,audit])=>{historicalOpenings=audit.historical_house_openings||{};const all=[current,historical];const merged=new Map();for(const m of all.flat()){const id=m.id.bioguide;if(!merged.has(id)){merged.set(id,m);continue;}const old=merged.get(id);const terms=new Map([...old.terms,...m.terms].map(t=>[[t.type,t.state,t.district,t.start,t.end].join(":"),t]));merged.set(id,{...m,terms:[...terms.values()]});}members=[...merged.values()];$("slider").max=congress(today());draw();}).catch(e=>{$("status").textContent="Unable to retrieve congressional membership: "+e.message;});
+Promise.all(["legislators-current.json","legislators-historical.json","membership-audit.json"].map(x=>json(base+x)).concat([json(base+"senate-reference.json").catch(()=>({}))])).then(([current,historical,audit,reference])=>{senateReference=reference;historicalOpenings=audit.historical_house_openings||{};const all=[current,historical];const merged=new Map();for(const m of all.flat()){const id=m.id.bioguide;if(!merged.has(id)){merged.set(id,m);continue;}const old=merged.get(id);const terms=new Map([...old.terms,...m.terms].map(t=>[[t.type,t.state,t.district,t.start,t.end].join(":"),t]));merged.set(id,{...m,terms:[...terms.values()]});}members=[...merged.values()];$("slider").max=congress(today());draw();}).catch(e=>{$("status").textContent="Unable to retrieve congressional membership: "+e.message;});
