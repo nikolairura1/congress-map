@@ -43,6 +43,8 @@ CONFERENCES={
 "Big 12":["University of Arizona","Arizona State University","Baylor University","Brigham Young University","University of Central Florida","University of Cincinnati","University of Colorado","University of Houston","Iowa State University","University of Kansas","Kansas State University","Oklahoma State University","Texas Christian University","Texas Tech University","University of Utah","West Virginia University"],
 "Patriot League":["American University","United States Military Academy","Boston University","Bucknell University","Colgate University","College of the Holy Cross","Lafayette College","Lehigh University","Loyola University Maryland","United States Naval Academy"],
 }
+T14=["Columbia University","Cornell University","Duke University","Georgetown University","Harvard University","New York University","Northwestern University","Stanford University","University of California, Berkeley","University of Chicago","University of Michigan","University of Pennsylvania","University of Virginia","Yale University"]
+PARENTS.update({"university of texas school of law":"University of Texas at Austin","university of texas law school":"University of Texas at Austin","university of texas at austin school of law":"University of Texas at Austin","naval academy":"United States Naval Academy","u.s. naval academy":"United States Naval Academy","nyu law school":"New York University","boalt hall":"University of California, Berkeley","boalt hall school of law":"University of California, Berkeley","northwestern university pritzker school of law":"Northwestern University","penn carey law school":"University of Pennsylvania"})
 def parent(s):
     k=norm(s)
     if k in PARENTS:return PARENTS[k]
@@ -66,6 +68,7 @@ def level(e):
 # Conference names supply an explicit vocabulary, not a fuzzy university match.
 KNOWN={norm(s):s for schools in CONFERENCES.values() for s in schools}
 KNOWN.update({norm(v):v for v in PARENTS.values()})
+KNOWN.update({norm(v):v for v in T14})
 KNOWN.update({norm(v):v for v in aliases.values()})
 SHORT={"harvard":"Harvard University","yale":"Yale University","princeton":"Princeton University","columbia university":"Columbia University","penn state":"Pennsylvania State University","lsu":"Louisiana State University","texas a&m":"Texas A&M University","university of north carolina at chapel hill":"University of North Carolina","university of michigan at ann arbor":"University of Michigan","university of illinois at urbana-champaign":"University of Illinois","university of wisconsin at madison":"University of Wisconsin","university of nebraska at lincoln":"University of Nebraska","university of tennessee at knoxville":"University of Tennessee","university of missouri at columbia":"University of Missouri","university of colorado at boulder":"University of Colorado","rutgers college":"Rutgers University","brown college":"Brown University"}
 def clean_school(s):
@@ -109,7 +112,7 @@ def subdivision(e):
     if e["level"]=="medicine":return "Medical / Dental studies"
     if e["level"]=="graduate":return "Graduate studies"
     if e["level"]=="undergraduate":return "Undergraduate"
-    if k in ("harvard college","yale college"):return "Undergraduate"
+    if k in ("harvard college","yale college","united states naval academy","united states military academy"):return "Undergraduate"
     return ""
 
 def named(s):
@@ -117,11 +120,15 @@ def named(s):
 def parse(bio):
     result=[]
     seen=set()
+    # Split independent education actions, including comma-led graduation
+    # and coordinated schools where a preceding year closes the first record.
+    bio=re.sub(r",\s+(?=(?:graduated|was graduated|attended|studied at|enrolled at)\b)", "; ",bio,flags=re.I)
+    bio=re.sub(r"(\b(?:17|18|19|20)\d{2}),?\s+and\s+(?:the\s+)?(?=[A-Z][^;]{0,100}\b(?:College|University|Academy|School|Institute)\b)",r"\1; graduated, ",bio)
     for clause in re.split(r";|\n",bio):
         clause=clause.strip()
         if not clause: continue
         degree=re.match(r"^("+DEG+r")\s*,\s*([^,;]+)(?:,\s*([^;]+))?",clause,re.I)
-        action=re.search(r"\b(graduated from|was graduated from|graduated at|graduated|attended|studied at|enrolled at|received (?:a |an )?(?:degree|doctorate) from)\s+(?:the\s+)?(.+)",clause,re.I)
+        action=re.search(r"\b(graduated from|was graduated from|graduated at|graduated,|graduated|attended|studied at|enrolled at|received (?:a |an )?(?:degree|doctorate) from)\s+(?:the\s+)?(.+)",clause,re.I)
         faculty=re.search(r"\b(?:professor|lecturer|instructor|faculty member|teacher)\b.{0,70}?\b(?:at|of)\s+(.+)",clause,re.I)
         rec=None
         if degree:
@@ -138,6 +145,7 @@ def parse(bio):
         if rec is None or not named(rec["school"]): continue
         if re.search(r"honorary|honoris causa",clause,re.I): rec["relation"]="honorary"
         school=clean_school(rec["school"])
+        if not named(school):continue
         rec["school"]=school
         rec["institution"]=identity(school)
         rec["level"]=level(rec)
@@ -286,9 +294,16 @@ def main():
             if conference not in i["conferences"]:i["conferences"].append(conference)
     for id,schools in {"C001098":{"Princeton University","Harvard University"},"R000622":{"William & Mary","Harvard University"}}.items():
         if id in expected:assert schools.issubset({e["institution"] for e in records[id]}), (id,records[id])
+    for name in T14:
+        institutions.setdefault(norm(name),{"name":name,"aliases":[],"count":0,"levels":[],"subdivisions":[],"conferences":[]})
+    # Regression tests for comma-led and coordinated graduation statements.
+    mc=parse("graduated, United States Naval Academy, Annapolis, Md. 1958, and the National War College, Washington, D.C. 1973")
+    kh=parse("attended the public schools in La Marque, Tex., graduated, University of Texas at Austin; graduated, University of Texas School of Law 1967")
+    assert {"United States Naval Academy","National War College"}.issubset({e["institution"] for e in mc}),mc
+    assert any(e["institution"]=="University of Texas at Austin" and e["level"]=="law" and e.get("year")==1967 for e in kh),kh
     add_logos(institutions)
     count["institutions_with_logos"]=sum("logo" in i for i in institutions.values())
-    for name,obj in [("members",records),("statuses",statuses),("institutions",institutions),("conferences",CONFERENCES),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
+    for name,obj in [("members",records),("statuses",statuses),("institutions",institutions),("conferences",CONFERENCES),("law_groups",{"T14":T14}),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
     print(dict(count),"institutions",len(institutions),flush=True)
 if __name__=="__main__": main()
