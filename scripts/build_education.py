@@ -20,6 +20,48 @@ def norm(s):
 def canonical(s):
     s=re.sub(r"^(?:the\s+)", "",s.strip(" ,.;"),flags=re.I)
     return aliases.get(norm(s),s)
+# Parent names are explicit where the school name does not identify its university.
+PARENTS={
+"harvard college":"Harvard University","harvard law school":"Harvard University","harvard business school":"Harvard University","harvard medical school":"Harvard University",
+"yale college":"Yale University","yale law school":"Yale University","yale divinity school":"Yale University",
+"columbia college in new york":"Columbia University","columbia law school":"Columbia University",
+"cornell law school":"Cornell University","cornell university law school":"Cornell University",
+"wharton school":"University of Pennsylvania","wharton school of finance and commerce":"University of Pennsylvania","wharton school of business":"University of Pennsylvania",
+"georgetown law center":"Georgetown University","georgetown university law center":"Georgetown University",
+"stanford law school":"Stanford University","duke law school":"Duke University",
+"university of texas":"University of Texas at Austin","university of california at berkeley":"University of California, Berkeley",
+"university of california at los angeles":"University of California, Los Angeles",
+"college of william and mary":"William & Mary","college of william & mary":"William & Mary",
+"massachusetts institute of technology":"Massachusetts Institute of Technology",
+}
+# Explicit modern affiliation cohorts, not historical conference membership.
+CONFERENCES={
+"Ivy League":["Brown University","Columbia University","Cornell University","Dartmouth College","Harvard University","University of Pennsylvania","Princeton University","Yale University"],
+"SEC":["University of Alabama","Auburn University","University of Arkansas","University of Florida","University of Georgia","University of Kentucky","Louisiana State University","University of Mississippi","Mississippi State University","University of Missouri","University of Oklahoma","University of South Carolina","University of Tennessee","University of Texas at Austin","Texas A&M University","Vanderbilt University"],
+"Big Ten":["University of Illinois","Indiana University","University of Iowa","University of Maryland","University of Michigan","Michigan State University","University of Minnesota","University of Nebraska","Northwestern University","Ohio State University","University of Oregon","Pennsylvania State University","Purdue University","Rutgers University","University of California, Los Angeles","University of Southern California","University of Washington","University of Wisconsin"],
+"ACC":["Boston College","University of California, Berkeley","Clemson University","Duke University","Florida State University","Georgia Institute of Technology","University of Louisville","University of Miami","University of North Carolina","North Carolina State University","University of Notre Dame","University of Pittsburgh","Southern Methodist University","Stanford University","Syracuse University","University of Virginia","Virginia Tech","Wake Forest University"],
+"Big 12":["University of Arizona","Arizona State University","Baylor University","Brigham Young University","University of Central Florida","University of Cincinnati","University of Colorado","University of Houston","Iowa State University","University of Kansas","Kansas State University","Oklahoma State University","Texas Christian University","Texas Tech University","University of Utah","West Virginia University"],
+"Patriot League":["American University","United States Military Academy","Boston University","Bucknell University","Colgate University","College of the Holy Cross","Lafayette College","Lehigh University","Loyola University Maryland","United States Naval Academy"],
+}
+def parent(s):
+    k=norm(s)
+    if k in PARENTS:return PARENTS[k]
+    # Only consolidate explicit university names, never a free-standing law college.
+    m=re.match(r"^(.+?\bUniversity(?: of [A-Z][\w .&'-]+?)?)\s+(?:law|medical|business|graduate|dental|engineering|school of|college of|department of|faculty of)\b.*$",s,re.I)
+    if m:return canonical(m.group(1))
+    m=re.match(r"^(?:school|college|department|faculty) of .+? (?:at|of) (.+\bUniversity\b.*)$",s,re.I)
+    if m:return canonical(m.group(1))
+    return canonical(s)
+def level(e):
+    s=e["school"].lower()
+    d=re.sub(r"[^a-z]","",e.get("degree","").lower())
+    if re.search(r"high school|secondary school|grammar school|preparatory school",s):return "secondary"
+    if d in ("jd","llb","llm","lld") or re.search(r"law school|school of law|college of law|law center",s):return "law"
+    if d in ("md","do","dds","dmd") or re.search(r"medical school|school of medicine|college of medicine|dental school",s):return "medicine"
+    if d.startswith("b") or d in ("aa","as","ad","ab"):return "undergraduate"
+    if d.startswith("m") or d in ("phd","scd") or re.search(r"graduate school|business school|divinity school",s):return "graduate"
+    return "unspecified"
+
 def named(s):
     return bool(re.search(SCHOOL,s,re.I) and re.search(r"[A-Z][a-z]",s) and not re.fullmatch(r"(?:public|private|common|district|local|country|rural|high|grammar|elementary|secondary|preparatory|law|medical|business|normal) schools?",s,re.I))
 def parse(bio):
@@ -45,7 +87,8 @@ def parse(bio):
         if re.search(r"honorary|honoris causa",clause,re.I): rec["relation"]="honorary"
         school=rec["school"].strip(" ,.;")
         rec["school"]=school
-        rec["institution"]=canonical(school)
+        rec["institution"]=parent(canonical(school))
+        rec["level"]=level(rec)
         rec["evidence"]=clause
         years=re.findall(r"\b(?:17|18|19|20)\d{2}\b",clause)
         if len(years)==1: rec["year"]=int(years[0])
@@ -76,8 +119,12 @@ def main():
             key=norm(e["institution"])
             i=institutions.setdefault(key,{"name":e["institution"],"aliases":set(),"count":0})
             i["aliases"].add(e["school"]);i["count"]+=1
+            i.setdefault("levels",set()).add(e["level"])
     if len(records)<10000: raise RuntimeError(f"Incomplete biography source: {len(records)}")
-    for i in institutions.values(): i["aliases"]=sorted(i["aliases"])
+    for i in institutions.values():
+        i["aliases"]=sorted(i["aliases"])
+        i["levels"]=sorted(i["levels"])
+        i["conferences"]=[name for name,schools in CONFERENCES.items() if norm(i["name"]) in {norm(s) for s in schools}]
     for name,obj in [("members",records),("institutions",institutions),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
     print(dict(count),"institutions",len(institutions),flush=True)
