@@ -16,7 +16,7 @@ function congress(d){let c=1;while(c<200&&beginning(c+1)<=d)c++;return c;}
 function party(t,d){const changes=(t.party_affiliations||[]).filter(a=>a.start<=d).sort((a,b)=>b.start.localeCompare(a.start));return changes[0]?.party||t.party||"Unknown";}
 function full(m){return m.name.official_full||[m.name.first,m.name.middle,m.name.last,m.name.suffix].filter(Boolean).join(" ");}
 function roster(d){return members.flatMap(m=>(m.terms||[]).filter(t=>t.type===chamber&&(t.legal_start||t.start)<=d&&d<t.end).map(t=>({m,t,p:party(t,d)})));}
-let education={}, institutions={}, conferences={}, selectedSchool="", selectedEntry=null;
+let education={}, educationStatuses={}, institutions={}, conferences={}, selectedSchool="", selectedEntry=null;
 const keyOf=s=>String(s).normalize("NFKC").trim().toLowerCase();
 function affiliation(e,date){
  if(!["degree","graduated","attendance","faculty"].includes(e.relation))return false;
@@ -32,7 +32,11 @@ function schoolMatch(x,date){return (education[x.m.id.bioguide]||[]).some(e=>{
 function renderEducation(info,id,date){
  const rows=education[id];const block=document.createElement("div");block.className="education";
  const title=document.createElement("strong");title.textContent="Education";block.append(title);
- if(!rows?.length){const p=document.createElement("p");p.textContent=rows?"No named institution extracted from available biography.":"Education record not yet available.";block.append(p);}
+ const status=educationStatuses[id];
+ if(status?.status!=="college_documented"){
+ const labels={missing_biography:"Education unknown — biography unavailable.",no_college_documented:"No college attendance documented by explicit biographical statement.",partial_education:"Some education documented; college attendance unknown.",needs_review:"Education mentioned in biography; extraction needs review.",education_not_documented:"Education unknown — biography does not document education."};
+ const p=document.createElement("p");p.textContent=labels[status?.status]||"Education information not yet available.";if(status?.evidence)p.title=status.evidence;block.append(p);}
+
  for(const e of rows||[]){
  const line=document.createElement("div");line.className="education-row";
  const inst=institutions[keyOf(e.institution)];
@@ -88,7 +92,7 @@ $("school-input").onfocus=updateSchoolList;
 $("school-input").onkeydown=e=>{if(e.key==="Escape")$("school-results").hidden=true;if(e.key==="Enter"){e.preventDefault();const rows=searchEntries();if(rows.length)selectEntry(rows[0]);}};
 $("school-clear").onclick=()=>{selectedEntry=null;selectedSchool="";$("school-input").value="";$("school-count").textContent="";$("school-results").hidden=true;draw();};
 document.addEventListener("click",e=>{if(!e.target.closest(".school-tracker"))$("school-results").hidden=true;});
-Promise.all([json("data/education/members.json"),json("data/education/institutions.json"),json("data/education/conferences.json")]).then(([a,b,c])=>{education=a;institutions=b;conferences=c; $("school-count").textContent="Search universities, schools or conferences";}).catch(()=>{$("school-count").textContent="Education data not available in this deployment.";});
+Promise.all([json("data/education/members.json"),json("data/education/institutions.json"),json("data/education/conferences.json"),json("data/education/statuses.json")]).then(([a,b,c,s])=>{education=a;institutions=b;conferences=c;educationStatuses=s; $("school-count").textContent="Search universities, schools or conferences";}).catch(()=>{$("school-count").textContent="Education data not available in this deployment.";});
 function card(item){const {m,t,p}=item;const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");p1.textContent=[p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ");info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);renderEducation(info,id,$("date").value);div.append(info);return div;}
 function show(title,items){const el=$("roster");el.hidden=false;el.replaceChildren();const h=document.createElement("h2");h.textContent=title;el.append(h);if(!items.length){const p=document.createElement("p");p.textContent="No matching service record; vacancy or unresolved data.";el.append(p);}items.forEach(i=>el.append(card(i)));}
 async function json(url){const r=await fetch(url);if(!r.ok)throw Error(url+" ("+r.status+")");return r.json();}
