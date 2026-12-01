@@ -244,7 +244,8 @@ const houseVacancies=[["FL",1,"2025-01-03","2025-04-02","Matt Gaetz","Did not ta
 function vacancyFor(s,di,d){if(chamber!=="rep")return null;if(s==="AK"&&[0,1].includes(Number(di))&&d>="1973-01-03"&&d<"1973-03-06")return ["AK",0,"1973-01-03","1973-03-06","Nick Begich","Death; seat vacant at opening of 93rd Congress","https://history.house.gov/People/Detail?id=21071"];return congress(d)===119?houseVacancies.find(v=>v[0]===s&&v[1]===Number(di)&&v[2]<=d&&(!v[3]||d<v[3])):null;}
 function show(title,items,vacancy,stateStatus){const el=$("roster");el.hidden=false;el.replaceChildren();const h=document.createElement("h2");h.textContent=title;el.append(h);if(!items.length){const p=document.createElement("p");p.textContent=stateStatus?stateStatus.label:vacancy?"Vacant — "+vacancy[5]:"No matching service record — vacancy or unresolved data.";el.append(p);if(stateStatus?.detail){const detail=document.createElement("p");detail.textContent=stateStatus.detail;el.append(detail);}if(stateStatus?.source){const a=document.createElement("a");a.href=stateStatus.source;a.textContent="Official congressional history";a.target="_blank";a.rel="noopener";el.append(a);}if(vacancy){const details=document.createElement("p");details.textContent="Previous member: "+vacancy[4]+" · Vacant since "+vacancy[2]+(vacancy[3]?" · Successor sworn in "+vacancy[3]:"");el.append(details);const a=document.createElement("a");a.href=vacancy[6]||"https://radiotv.house.gov/house-data/party-breakdown";a.textContent="Official House vacancy record";a.target="_blank";a.rel="noopener";el.append(a);}}items.forEach(i=>el.append(card(i)));}
 async function json(url){const r=await fetch(url);if(!r.ok)throw Error(url+" ("+r.status+")");return r.json();}
-async function draw(){const n=++generation,d=$("date").value,c=congress(d);$("congress").textContent=c+" Congress";updateSession(d,c);$("slider").value=c;active=roster(d);if(selectedSchool){const count=new Set(active.filter(x=>schoolMatch(x,d)).map(x=>x.m.id.bioguide)).size;const total=new Set(members.filter(m=>(m.terms||[]).some(t=>t.type===chamber)&&schoolMatch({m},d,true)).map(m=>m.id.bioguide)).size;const name=chamber==="rep"?"House":"Senate";const stat=$("school-count");stat.textContent=count.toLocaleString("en-US")+" members on selected date · "+total.toLocaleString("en-US")+" members all time ("+name+")";stat.title="Unique documented members in the selected chamber. All-time totals include undated documented affiliations; selected-date counts retain historical date restrictions."+(selectedEntry?.conference?" Modern conference cohort.":selectedEntry?.lawGroup?" Traditional T14 cohort.":"");}$("roster").hidden=true;$("roster").replaceChildren();$("status").textContent=active.length+" recorded members. Loading district boundaries…";layer.clearLayers();try{const key=(chamber==="rep"?"congress":"senate")+"-"+c;if(!cache.has(key))cache.set(key,await json("data/"+key+".json"));if(n!==generation)return;const g=cache.get(key);selected=null;const index=new Map();for(const x of active){const k=x.t.state+":"+(chamber==="rep"?x.t.district:"all");if(!index.has(k))index.set(k,[]);index.get(k).push(x);}let matched=new Set();const features=g.features;const stateDistricts=new Map();for(const f of features){const s=stateCode(f.properties.state);if(!stateDistricts.has(s))stateDistricts.set(s,new Set());stateDistricts.get(s).add(Number(f.properties.district));}for(const f of features){const s=stateCode(f.properties.state),di=f.properties.district;let items=index.get(s+":"+(chamber==="rep"?di:"all"))||[];if(chamber==="rep"){const statewide=active.filter(x=>x.t.state===s);const only=stateDistricts.get(s)?.size===1;if(f.properties.statewide||(only&&Number(di)===0)){items=statewide;}else if(only&&Number(di)===1&&statewide.every(x=>[0,1].includes(Number(x.t.district)))){items=statewide;}else if(Number(di)>0){items=[...items,...statewide.filter(x=>Number(x.t.district)===0)];}}items.forEach(x=>matched.add(x));const title=f.properties.state+(chamber==="rep"?" · "+(di===0?"At-large":"District "+di):" · Senate");const stateStatus=reconstructionStatus(s,d,items)||senateStateStatus(s,d,items);const vacancy=items.length===0?vacancyFor(s,di,d):null;const parties=[...new Set(items.map(x=>x.p))];const color=stateStatus?stateStatus.color:vacancy?"#e8e2cf":selectedSchool?(items.some(x=>schoolMatch(x,d))?"#cba34b":"#c5c9cc"):parties.length===1?(colors[parties[0]]||"#988767"):"#b5b5b5";const shape=L.geoJSON(f,{style:{color:"#555",weight:.7,fillColor:color,fillOpacity:1}});shape.eachLayer(p=>{if(p._path){p._path.removeAttribute("tabindex");p._path.style.outline="none";}});shape.on("click",()=>{if(selected)selected.shape.setStyle({color:"#555",weight:.7,fillOpacity:1});selected={shape,style:{color:"#555",weight:.7,fillColor:color,fillOpacity:1}};shape.setStyle({color:"#202020",weight:3,fillOpacity:1});shape.bringToFront();show(title,items,vacancy,stateStatus);});layer.addLayer(shape);shape.eachLayer(p=>{if(p._path){p._path.removeAttribute("tabindex");p._path.style.outline="none";} });if(!selectedSchool&&parties.length>1){const svg=map.getPanes().overlayPane.querySelector("svg");if(svg){let defs=svg.querySelector("defs");if(!defs){defs=document.createElementNS("http://www.w3.org/2000/svg","defs");svg.prepend(defs);}const id="stripe-"+n+"-"+s+"-"+(di??"state");const pat=document.createElementNS(svg.namespaceURI,"pattern");pat.setAttribute("id",id);pat.setAttribute("patternUnits","userSpaceOnUse");pat.setAttribute("width",8);pat.setAttribute("height",8);pat.setAttribute("patternTransform","rotate(45)");parties.forEach((p,i)=>{const rect=document.createElementNS(svg.namespaceURI,"rect");rect.setAttribute("x",i*8/parties.length);rect.setAttribute("width",8/parties.length);rect.setAttribute("height",8);rect.setAttribute("fill",colors[p]||"#988767");pat.append(rect);});defs.append(pat);shape.setStyle({fillColor:"url(#"+id+")"});shape.on("click",()=>shape.setStyle({fillColor:"url(#"+id+")"}));shape.eachLayer(p=>{p.on("add",()=>p.setStyle({fillColor:"url(#"+id+")"}));});}}} $("status").textContent=active.length+" recorded members · "+matched.size+" matched to boundaries · "+d;}catch(e){if(n===generation)$("status").textContent=active.length+" recorded members. Geographic data unavailable for Congress "+c+"; run the data build workflow.";}}
+function classifyMap(g,rows,d){const index=new Map();for(const x of rows){const k=x.t.state+":"+(chamber==="rep"?x.t.district:"all");if(!index.has(k))index.set(k,[]);index.get(k).push(x);}const features=g.features;const stateDistricts=new Map();for(const f of features){const s=stateCode(f.properties.state);if(!stateDistricts.has(s))stateDistricts.set(s,new Set());stateDistricts.get(s).add(Number(f.properties.district));}return features.map(f=>{const s=stateCode(f.properties.state),di=f.properties.district;let items=index.get(s+":"+(chamber==="rep"?di:"all"))||[];if(chamber==="rep"){const statewide=rows.filter(x=>x.t.state===s);const only=stateDistricts.get(s)?.size===1;if(f.properties.statewide||(only&&Number(di)===0)){items=statewide;}else if(only&&Number(di)===1&&statewide.every(x=>[0,1].includes(Number(x.t.district)))){items=statewide;}else if(Number(di)>0){items=[...items,...statewide.filter(x=>Number(x.t.district)===0)];}}const title=f.properties.state+(chamber==="rep"?" · "+(di===0?"At-large":"District "+di):" · Senate");const stateStatus=reconstructionStatus(s,d,items)||senateStateStatus(s,d,items);const vacancy=items.length===0?vacancyFor(s,di,d):null;const parties=[...new Set(items.map(x=>x.p))];const color=stateStatus?stateStatus.color:vacancy?"#e8e2cf":selectedSchool?(items.some(x=>schoolMatch(x,d))?"#cba34b":"#c5c9cc"):parties.length===1?(colors[parties[0]]||"#988767"):"#b5b5b5";return {f,s,di,items,title,stateStatus,vacancy,parties,color};});}
+async function draw(){const n=++generation,d=$("date").value,c=congress(d);$("congress").textContent=c+" Congress";updateSession(d,c);$("slider").value=c;active=roster(d);if(selectedSchool){const count=new Set(active.filter(x=>schoolMatch(x,d)).map(x=>x.m.id.bioguide)).size;const total=new Set(members.filter(m=>(m.terms||[]).some(t=>t.type===chamber)&&schoolMatch({m},d,true)).map(m=>m.id.bioguide)).size;const name=chamber==="rep"?"House":"Senate";const stat=$("school-count");stat.textContent=count.toLocaleString("en-US")+" members on selected date · "+total.toLocaleString("en-US")+" members all time ("+name+")";stat.title="Unique documented members in the selected chamber. All-time totals include undated documented affiliations; selected-date counts retain historical date restrictions."+(selectedEntry?.conference?" Modern conference cohort.":selectedEntry?.lawGroup?" Traditional T14 cohort.":"");}$("roster").hidden=true;$("roster").replaceChildren();$("status").textContent=active.length+" recorded members. Loading district boundaries…";layer.clearLayers();try{const key=(chamber==="rep"?"congress":"senate")+"-"+c;if(!cache.has(key))cache.set(key,await json("data/"+key+".json"));if(n!==generation)return;const g=cache.get(key);selected=null;let matched=new Set();for(const {f,s,di,items,title,stateStatus,vacancy,parties,color} of classifyMap(g,active,d)){items.forEach(x=>matched.add(x));const shape=L.geoJSON(f,{style:{color:"#555",weight:.7,fillColor:color,fillOpacity:1}});shape.eachLayer(p=>{if(p._path){p._path.removeAttribute("tabindex");p._path.style.outline="none";}});shape.on("click",()=>{if(selected)selected.shape.setStyle({color:"#555",weight:.7,fillOpacity:1});selected={shape,style:{color:"#555",weight:.7,fillColor:color,fillOpacity:1}};shape.setStyle({color:"#202020",weight:3,fillOpacity:1});shape.bringToFront();show(title,items,vacancy,stateStatus);});layer.addLayer(shape);shape.eachLayer(p=>{if(p._path){p._path.removeAttribute("tabindex");p._path.style.outline="none";} });if(!selectedSchool&&parties.length>1){const svg=map.getPanes().overlayPane.querySelector("svg");if(svg){let defs=svg.querySelector("defs");if(!defs){defs=document.createElementNS("http://www.w3.org/2000/svg","defs");svg.prepend(defs);}const id="stripe-"+n+"-"+s+"-"+(di??"state");const pat=document.createElementNS(svg.namespaceURI,"pattern");pat.setAttribute("id",id);pat.setAttribute("patternUnits","userSpaceOnUse");pat.setAttribute("width",8);pat.setAttribute("height",8);pat.setAttribute("patternTransform","rotate(45)");parties.forEach((p,i)=>{const rect=document.createElementNS(svg.namespaceURI,"rect");rect.setAttribute("x",i*8/parties.length);rect.setAttribute("width",8/parties.length);rect.setAttribute("height",8);rect.setAttribute("fill",colors[p]||"#988767");pat.append(rect);});defs.append(pat);shape.setStyle({fillColor:"url(#"+id+")"});shape.on("click",()=>shape.setStyle({fillColor:"url(#"+id+")"}));shape.eachLayer(p=>{p.on("add",()=>p.setStyle({fillColor:"url(#"+id+")"}));});}}} $("status").textContent=active.length+" recorded members · "+matched.size+" matched to boundaries · "+d;}catch(e){if(n===generation)$("status").textContent=active.length+" recorded members. Geographic data unavailable for Congress "+c+"; run the data build workflow.";}}
 // Official Senate historical lame-duck session ranges (1940–2024).
 const lame={
 76:["1940-11-07","1941-01-03","1940-11-07","1941-01-02"],77:["1942-11-05","1942-12-16"],78:["1944-11-14","1944-12-19"],80:["1948-12-31","1948-12-31"],81:["1950-11-27","1951-01-02"],83:["1954-11-08","1954-12-02",null,null],91:["1970-11-16","1971-01-02"],93:["1974-11-18","1974-12-20"],96:["1980-11-12","1980-12-16"],97:["1982-11-29","1982-12-23","1982-11-29","1982-12-21"],103:["1994-11-30","1994-12-01","1994-11-29","1994-11-29"],105:[null,null,"1998-12-17","1998-12-19"],106:["2000-11-14","2000-12-15","2000-11-13","2000-12-15"],107:["2002-11-07","2002-11-20","2002-11-07","2002-11-22"],108:["2004-11-16","2004-12-08","2004-11-16","2004-12-07"],109:["2006-11-13","2006-12-08"],110:["2008-11-17","2008-12-11","2008-11-19","2008-12-10"],111:["2010-11-04","2010-12-22","2010-11-15","2010-12-22"],112:["2012-11-06","2013-01-02"],113:["2014-11-12","2014-12-16","2014-11-12","2014-12-12"],114:["2016-11-15","2017-01-03","2016-11-14","2017-01-03"],115:["2018-11-09","2019-01-03"],116:["2020-11-09","2021-01-03"],117:["2022-11-14","2023-01-03"],118:["2024-11-12","2025-01-03"]};
@@ -260,3 +261,145 @@ function representativeDate(c){return historicalOpenings[c]||beginning(c); }
 function setDate(d){$("date").value=d>today()?today():d;draw();}
 $("date").max=today();$("date").value=today();$("date").onchange=()=>{if($("date").value)draw();};$("slider").oninput=()=>setDate(representativeDate(Number($("slider").value)));$("prev").onclick=()=>setDate(representativeDate(Math.max(1,congress($("date").value)-1)));$("next").onclick=()=>setDate(representativeDate(Math.min(congress(today()),congress($("date").value)+1)));$("today").onclick=()=>setDate(today());for(const [id,t] of [["house","rep"],["senate","sen"]])$(id).onclick=()=>{chamber=t;$("house").setAttribute("aria-pressed",String(t==="rep"));$("senate").setAttribute("aria-pressed",String(t==="sen"));draw();};
 Promise.all(["legislators-current.json","legislators-historical.json","membership-audit.json"].map(x=>json(base+x)).concat([json(base+"senate-reference.json").catch(()=>({}))])).then(([current,historical,audit,reference])=>{senateReference=reference;historicalOpenings=audit.historical_house_openings||{};const all=[current,historical];const merged=new Map();for(const m of all.flat()){const id=m.id.bioguide;if(!merged.has(id)){merged.set(id,m);continue;}const old=merged.get(id);const terms=new Map([...old.terms,...m.terms].map(t=>[[t.type,t.state,t.district,t.start,t.end].join(":"),t]));merged.set(id,{...m,terms:[...terms.values()]});}members=[...merged.values()];$("slider").max=congress(today());draw();}).catch(e=>{$("status").textContent="Unable to retrieve congressional membership: "+e.message;});
+
+
+// GIF export: optional panel, fixed viewport, shared map classification.
+// No changes to the live map, and no image or data uploads.
+(function initGifExport(){
+ const style=document.createElement("style");
+ style.textContent="#gif-export{position:absolute;bottom:20px;right:8px;z-index:1000;text-align:left;font-family:Century Schoolbook,Georgia,serif;font-size:13px;color:#252525;max-width:calc(100% - 16px)}#gif-export button,#gif-export input,#gif-export select{font:inherit;padding:5px 8px}#gif-toggle{background:#f0f8ff;border:1px solid #687985;box-shadow:0 1px 4px #0002;color:#26394c}#gif-panel{width:286px;max-width:100%;padding:12px;border:1px solid #687985;background:#f0f8ff;box-shadow:0 2px 8px #0003;border-radius:3px;margin-bottom:5px;max-height:calc(100% - 35px);overflow:auto}#gif-panel[hidden]{display:none}#gif-panel label{display:block;margin:8px 0 3px}#gif-panel input[type=date],#gif-panel select{width:100%;min-width:0}#gif-panel .gif-dates{display:grid;grid-template-columns:1fr 1fr;gap:6px}#gif-panel p{margin:6px 0;font-size:12px}#gif-panel progress{width:100%;accent-color:#651d28}#gif-panel a{display:inline-block;margin-top:6px}#gif-panel button:disabled{opacity:.55;cursor:default}#gif-panel .gif-heading{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #c7cbd1;padding-bottom:6px}#gif-panel .gif-heading button{border:0;background:transparent;padding:0 4px}#gif-export:not(:has(#gif-panel[hidden])){top:8px;bottom:auto}#gif-panel img{width:100%;height:auto;display:block;margin-top:6px}";
+ document.head.append(style);
+ const wrap=document.createElement("div");wrap.id="gif-export";
+ wrap.innerHTML='<div id="gif-panel" hidden><div class="gif-heading"><strong>Animated map</strong><button id="gif-close" type="button" aria-label="Close">×</button></div><p id="gif-context"></p><label for="gif-mode">Map type</label><select id="gif-mode"><option value="current">Current map / institution</option><option value="party">Party distribution</option></select><div class="gif-dates"><div><label for="gif-start">From</label><input type="date" id="gif-start" min="1789-03-04" value="1789-03-04"></div><div><label for="gif-end">To</label><input type="date" id="gif-end" min="1789-03-04"></div></div><label for="gif-step">Frame interval</label><select id="gif-step"><option value="congress">Each Congress</option><option value="year">Each year</option><option value="decade">Each decade</option></select><label for="gif-speed">Speed</label><select id="gif-speed"><option value="500">Slow (2 fps)</option><option value="200" selected>Normal (5 fps)</option><option value="100">Fast (10 fps)</option></select><p id="gif-count"></p><button type="button" id="gif-start-button">Generate GIF</button> <button type="button" id="gif-cancel" hidden>Cancel</button><progress id="gif-progress" hidden></progress><p id="gif-status" role="status" aria-live="polite"></p><a id="gif-download" hidden download>Download GIF</a></div><button id="gif-toggle" type="button" aria-expanded="false" aria-controls="gif-panel">Generate GIF</button>';
+ $("map").append(wrap);L.DomEvent.disableClickPropagation(wrap);L.DomEvent.disableScrollPropagation(wrap);
+ // Prevent Leaflet's keyboard handler from hijacking form inputs.
+ for(const name of ["keydown","keyup","keypress"])wrap.addEventListener(name,e=>e.stopPropagation());
+ const panel=$("gif-panel"),toggle=$("gif-toggle"),status=$("gif-status"),go=$("gif-start-button"),cancel=$("gif-cancel"),progress=$("gif-progress"),download=$("gif-download");
+ $("gif-start").max=$("gif-end").max=today();$("gif-end").value=today();
+ let running=false,aborted=false,objectUrl=null;
+ function frameDates(){
+   const a=$("gif-start").value,b=$("gif-end").value,step=$("gif-step").value;
+   if(!a||!b||a>b||a<"1789-03-04"||b>today())return [];
+   const dates=[a];
+   if(step==="congress"){
+     for(let n=congress(a)+1;beginning(n)<=b&&n<=congress(b);n++){
+       const d=representativeDate(n);if(d>a&&d<b)dates.push(d);
+     }
+   }else{
+     for(let y=Number(a.slice(0,4))+(step==="year"?1:10);y<=Number(b.slice(0,4));y+=step==="year"?1:10){
+       const d=y+"-01-03";if(d>a&&d<b)dates.push(d);
+     }
+   }
+   if(b!==a)dates.push(b);return [...new Set(dates)].sort();
+ }
+ function refresh(){
+   const dates=frameDates();$("gif-count").textContent=dates.length?dates.length+" frames · "+(dates.length*Number($("gif-speed").value)/1000).toFixed(1)+" seconds":"Choose a valid date range.";
+   $("gif-context").textContent=(chamber==="rep"?"House":"Senate")+" · "+($("gif-mode").value==="party"||!selectedEntry?"Political parties":selectedEntry.label);
+   go.disabled=running||!dates.length||!members.length;
+ }
+ function expand(open){panel.hidden=!open;toggle.setAttribute("aria-expanded",String(open));if(open)refresh();}
+ toggle.onclick=()=>expand(panel.hidden);$("gif-close").onclick=()=>expand(false);
+ for(const id of ["gif-start","gif-end","gif-step","gif-speed","gif-mode"])$(id).addEventListener("change",refresh);
+ document.addEventListener("click",()=>{if(!panel.hidden&&!running)refresh();});
+ cancel.onclick=()=>{aborted=true;status.textContent="Cancelling…";};
+ const yieldUI=()=>new Promise(resolve=>setTimeout(resolve,0));
+ function stripe(ctx,parties){
+   const tile=document.createElement("canvas");tile.width=tile.height=48;
+   const t=tile.getContext("2d");t.translate(24,24);t.rotate(Math.PI/4);
+   for(let x=-72,i=0;x<72;x+=6,i++){t.fillStyle=colors[parties[i%parties.length]]||"#988767";t.fillRect(x,-72,6,144);}
+   return ctx.createPattern(tile,"repeat");
+ }
+ function renderFrame(canvas,g,rows,d,snapshot,projection,i,total){
+   const ctx=canvas.getContext("2d",{willReadFrequently:true}),w=canvas.width,h=canvas.height;
+   const ch=chamber,entry=selectedEntry,school=selectedSchool;
+   let classified;
+   try{chamber=snapshot.chamber;selectedEntry=snapshot.entry;selectedSchool=snapshot.entry?snapshot.label:"";classified=classifyMap(g,rows,d);}
+   finally{chamber=ch;selectedEntry=entry;selectedSchool=school;}
+   ctx.fillStyle="#f0f8ff";ctx.fillRect(0,0,w,h);
+   ctx.fillStyle="#651d28";ctx.fillRect(0,0,w,5);ctx.fillRect(0,8,w,2);
+   ctx.fillStyle="#252525";ctx.textAlign="center";ctx.font="bold 23px Century Schoolbook, Georgia, serif";ctx.fillText("Map of the United States Congress",w/2,37,w-32);
+   ctx.font="17px Century Schoolbook, Georgia, serif";
+   ctx.fillText((snapshot.chamber==="rep"?"House":"Senate")+" · "+snapshot.label,w/2,62,w-24);
+   ctx.font="bold 15px Century Schoolbook, Georgia, serif";
+   ctx.fillText(d+" · "+congress(d)+" Congress",w/2,83);
+   const top=94,bottom=h-57;
+   ctx.save();ctx.beginPath();ctx.rect(12,top,w-24,bottom-top);ctx.clip();
+   ctx.fillStyle="#dce7ee";ctx.fillRect(12,top,w-24,bottom-top);
+   const patterns=new Map();
+   function path(poly){
+     for(const ring of poly){
+       if(!ring.length)continue;
+       let last;
+       for(const xy of ring){
+         const p=projection(xy);
+         if(!Number.isFinite(p.x)||!Number.isFinite(p.y))continue;
+         if(!last)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);
+         last=p;
+       }
+       if(last)ctx.closePath();
+     }
+   }
+   for(const row of classified){
+     const geom=row.f.geometry;if(!geom)continue;
+     const polys=geom.type==="Polygon"?[geom.coordinates]:geom.type==="MultiPolygon"?geom.coordinates:[];
+     if(!polys.length)continue;
+     ctx.beginPath();for(const poly of polys)path(poly);
+     let fill=row.color;
+     if(!snapshot.entry&&row.parties.length>1){
+       const k=row.parties.join("|");if(!patterns.has(k))patterns.set(k,stripe(ctx,row.parties));fill=patterns.get(k);
+     }
+     ctx.fillStyle=fill;ctx.fill("evenodd");ctx.strokeStyle="#555";ctx.lineWidth=.65;ctx.stroke();
+   }
+   ctx.restore();ctx.strokeStyle="#333";ctx.lineWidth=1;ctx.strokeRect(12,top,w-24,bottom-top);
+   ctx.textAlign="left";ctx.font="13px Century Schoolbook, Georgia, serif";
+   if(snapshot.entry){
+     let matches;
+     try{selectedEntry=snapshot.entry;matches=new Set(rows.filter(x=>schoolMatch(x,d)).map(x=>x.m.id.bioguide)).size;}finally{selectedEntry=entry;}
+     ctx.fillStyle="#cba34b";ctx.fillRect(16,bottom+9,12,12);ctx.fillStyle="#252525";ctx.fillText(matches+" documented members",34,bottom+19);
+   }else{
+     let x=16;const counts={};for(const row of rows)counts[row.p]=(counts[row.p]||0)+1;
+     for(const [p,n] of Object.entries(counts).sort((a,b)=>b[1]-a[1])){
+       const label=p+" "+n,sz=ctx.measureText(label).width+25;if(x+sz>w-12)break;
+       ctx.fillStyle=colors[p]||"#988767";ctx.fillRect(x,bottom+9,11,11);ctx.fillStyle="#252525";ctx.fillText(label,x+15,bottom+19);x+=sz;
+     }
+   }
+   ctx.fillStyle="#c7cbd1";ctx.fillRect(16,h-24,w-32,3);ctx.fillStyle="#651d28";ctx.fillRect(16,h-24,(w-32)*(i+1)/total,3);
+   ctx.fillStyle="#555";ctx.font="10px Century Schoolbook, Georgia, serif";ctx.fillText("nikolairura1.github.io/congress-map/ · Lewis et al. / Congress Legislators",16,h-8);
+ }
+ go.onclick=async()=>{
+   if(running)return;const dates=frameDates();if(!dates.length||!members.length)return;
+   const entry=$("gif-mode").value==="party"?null:selectedEntry;
+   const snapshot={chamber,entry,label:entry?entry.label:"Political party distribution"};
+   const center=map.getCenter(),zoom=map.getZoom(),size=map.getSize(),origin=map.project(center,zoom);
+   const canvas=document.createElement("canvas");canvas.width=880;canvas.height=570;
+   const scale=Math.min((canvas.width-24)/size.x,(canvas.height-151)/size.y);
+   const projection=xy=>{const p=map.project([xy[1],xy[0]],zoom);return {x:canvas.width/2+(p.x-origin.x)*scale,y:(94+canvas.height-57)/2+(p.y-origin.y)*scale};};
+   running=true;aborted=false;go.disabled=true;cancel.hidden=false;progress.hidden=false;progress.max=dates.length;progress.value=0;
+   download.hidden=true;if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}
+   const controls=["gif-start","gif-end","gif-step","gif-speed","gif-mode"];controls.forEach(id=>$(id).disabled=true);
+   try{
+     status.textContent="Loading GIF encoder…";
+     const {GIFEncoder,quantize,applyPalette}=await import("https://cdn.jsdelivr.net/npm/gifenc@1.0.3/dist/gifenc.esm.js");
+     const gif=GIFEncoder(),delay=Number($("gif-speed").value);
+     let lastKey="",g=null;
+     for(let i=0;i<dates.length;i++){
+       if(aborted)throw new Error("Cancelled");
+       const d=dates[i],key=(snapshot.chamber==="rep"?"congress":"senate")+"-"+congress(d);
+       status.textContent="Rendering "+(i+1)+" of "+dates.length+" · "+d;await yieldUI();
+       if(key!==lastKey){g=cache.get(key)||await json(base+key+".json");lastKey=key;}
+       if(aborted)throw new Error("Cancelled");
+       if(!g||!Array.isArray(g.features)||!g.features.length)throw new Error("Missing map boundaries for Congress "+congress(d));
+       let rows;const ch=chamber;try{chamber=snapshot.chamber;rows=roster(d);}finally{chamber=ch;}
+       renderFrame(canvas,g,rows,d,snapshot,projection,i,dates.length);
+       const pixels=canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data;
+       const palette=quantize(pixels,256);gif.writeFrame(applyPalette(pixels,palette),canvas.width,canvas.height,{palette,delay,repeat:0});
+       progress.value=i+1;await yieldUI();
+     }
+     if(aborted)throw new Error("Cancelled");
+     gif.finish();const blob=new Blob([gif.bytes()],{type:"image/gif"});objectUrl=URL.createObjectURL(blob);
+     download.href=objectUrl;download.download=(snapshot.chamber==="rep"?"house":"senate")+"-"+snapshot.label.toLowerCase().replace(/[^a-z0-9]+/g,"-")+"-"+dates[0]+"-"+dates[dates.length-1]+".gif";
+     download.hidden=false;status.textContent="GIF ready · "+(blob.size/1048576).toFixed(1)+" MB";download.click();
+   }catch(e){status.textContent=aborted?"Export cancelled.":"Export failed: "+e.message;console.error(e);}
+   finally{running=false;cancel.hidden=true;progress.hidden=true;controls.forEach(id=>$(id).disabled=false);refresh();}
+ };
+})();
