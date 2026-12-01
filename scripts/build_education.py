@@ -97,6 +97,50 @@ def parse(bio):
         key=(norm(rec["institution"]),rec["relation"],rec.get("degree"),rec.get("year"),rec.get("start_year"))
         if key not in seen: result.append(rec);seen.add(key)
     return result
+
+def add_logos(institutions):
+    # Exact English name matches to higher-education entities only.
+    # Prefer Commons seals, then arms, then logos. No fuzzy name guessing.
+    from urllib.parse import urlencode, unquote
+    import time
+    keys=sorted(institutions,key=lambda k:-institutions[k]["count"])
+    for start in range(0,min(len(keys),600),35):
+        batch=keys[start:start+35]
+        values=" ".join(json.dumps(institutions[k]["name"],ensure_ascii=False)+"@en" for k in batch)
+        query="""SELECT DISTINCT ?name ?item ?seal ?arms ?logo WHERE {
+          VALUES ?name { """+values+""" }
+          ?item rdfs:label ?name; wdt:P31/wdt:P279* wd:Q38723.
+          OPTIONAL { ?item wdt:P158 ?seal }
+          OPTIONAL { ?item wdt:P94 ?arms }
+          OPTIONAL { ?item wdt:P154 ?logo }
+          FILTER(BOUND(?seal)||BOUND(?arms)||BOUND(?logo))
+        }"""
+        try:
+            req=urllib.request.Request("https://query.wikidata.org/sparql?"+urlencode({"query":query,"format":"json"}),headers={"User-Agent":"CongressAtlas/1.0 (https://github.com/nikolairura1/congress-map)","Accept":"application/sparql-results+json"})
+            with urllib.request.urlopen(req,timeout=18) as resp: rows=json.load(resp)["results"]["bindings"]
+        except Exception as exc:
+            print("Logo lookup stopped:",str(exc),flush=True)
+            break
+        grouped={}
+        for row in rows:
+            k=norm(row["name"]["value"])
+            grouped.setdefault(k,[]).append(row)
+        for k,rs in grouped.items():
+            if k not in institutions or len({x["item"]["value"] for x in rs})!=1:continue
+            for prop in ("seal","arms","logo"):
+                images=sorted({x[prop]["value"] for x in rs if prop in x})
+                if len(images)==1:
+                    from urllib.parse import quote
+                    filename=unquote(images[0].split("/Special:FilePath/")[-1])
+                    if "/" in filename:continue
+                    institutions[k]["logo"]="https://commons.wikimedia.org/wiki/Special:FilePath/"+quote(filename,safe="")+"?width=96"
+                    institutions[k]["logo_source"]="https://commons.wikimedia.org/wiki/File:"+quote(filename,safe="")
+                    institutions[k]["wikidata"]=rs[0]["item"]["value"]
+                    institutions[k]["logo_type"]=prop
+                    break
+        time.sleep(1)
+    print("Institutions with Commons insignia",sum("logo" in i for i in institutions.values()),flush=True)
+
 def main():
     req=urllib.request.Request(URL,headers={"User-Agent":"CongressAtlas/1.0"})
     with urllib.request.urlopen(req,timeout=90) as r: blob=r.read()
@@ -125,6 +169,8 @@ def main():
         i["aliases"]=sorted(i["aliases"])
         i["levels"]=sorted(i["levels"])
         i["conferences"]=[name for name,schools in CONFERENCES.items() if norm(i["name"]) in {norm(s) for s in schools}]
+    add_logos(institutions)
+    count["institutions_with_logos"]=sum("logo" in i for i in institutions.values())
     for name,obj in [("members",records),("institutions",institutions),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
     print(dict(count),"institutions",len(institutions),flush=True)
