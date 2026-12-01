@@ -43,6 +43,17 @@ for filename in ("legislators-historical.json","legislators-current.json"):
         raise RuntimeError("Unexpectedly incomplete source: "+filename)
     records_by_file[filename]=records
 normalize([m for records in records_by_file.values() for m in records])
+# Congressional Record, January 9, 2025: resignation effective January 10.
+for records in records_by_file.values():
+    for m in records:
+        if m["id"]["bioguide"]=="V000137":
+            for t in m["terms"]:
+                if t["type"]=="sen" and t["state"]=="OH" and t["start"]<"2025-01-10"<t["end"]:
+                    t["source_end"]=t["end"]
+                    t["end"]="2025-01-10"
+                    t["end_source"]="https://www.govinfo.gov/content/pkg/CREC-2025-01-09/pdf/CREC-2025-01-09-pt1-PgS69-6.pdf"
+assert not any(t["type"]=="sen" and t["start"]<="2025-01-10"<t["end"] for records in records_by_file.values() for m in records if m["id"]["bioguide"]=="V000137" for t in m["terms"])
+
 for filename,records in records_by_file.items():
     (OUT/filename).write_text(json.dumps(records,separators=(",",":")))
     for m in records:
