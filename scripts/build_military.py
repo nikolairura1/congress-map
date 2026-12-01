@@ -26,15 +26,16 @@ WARS={
 "World War I":r"\b(?:World War (?:I(?!I)|1|One)|First World War|Great War)\b",
 "World War II":r"\b(?:World War (?:II|2|Two)|Second World War)\b",
 "Korean War":r"\b(?:Korean War|Korean conflict)\b",
-"Vietnam War":r"\b(?:Vietnam War|Vietnam conflict|(?:served|deployed|stationed|fought|combat|tours? of duty|duty|service) (?:in|to|during) (?:South )?Vietnam|(?:South )?Vietnam veteran|(?:South )?Vietnam,? (?:19[4567]\\d))\b",
+"Vietnam War":r"\b(?:Vietnam War|Vietnam conflict|(?:served|deployed|stationed|fought|combat|tours? of duty|duty|service) (?:in|to|during) (?:South )?Vietnam|(?:South )?Vietnam veteran|(?:South )?Vietnam,? (?:19[4567]\d))\b",
 "Gulf War":r"\b(?:Persian Gulf War|Gulf War|Operation Desert Storm|Operation Desert Shield)\b",
-"War in Afghanistan":r"\b(?:Afghanistan War|War in Afghanistan|Operation Enduring Freedom|served in Afghanistan|deployed to Afghanistan)\b",
-"Iraq War":r"\b(?:Iraq War|War in Iraq|Operation Iraqi Freedom|served in Iraq|deployed to Iraq)\b",
+"War in Afghanistan":r"\b(?:Afghanistan War|War in Afghanistan|Operation Freedom[’\x27]s Sentinel|(?:served|deployed|stationed|fought|combat|tours? of duty|duty|service) (?:in|to|during) Afghanistan|Afghanistan veteran)\b",
+"Iraq War":r"\b(?:Iraq War|War in Iraq|Operation Iraqi Freedom|Operation New Dawn|(?:served|deployed|stationed|fought|combat|tours? of duty|duty|service) (?:in|to|during) Iraq|Iraq veteran)\b",
+"Global War on Terror":r"\b(?:Global War on Terror(?:ism)?|War on Terror(?:ism)?|GWOT|Operation Enduring Freedom|Operation Iraqi Freedom|Operation New Dawn|Operation Freedom[’\x27]s Sentinel|Operation Inherent Resolve)\b",
 "Black Hawk War":r"\bBlack Hawk War\b",
 "Seminole Wars":r"\bSeminole Wars?\b",
 "Texas Revolution":r"\b(?:Texas Revolution|War for Texas Independence)\b",
 }
-SIGNAL=re.compile(r"\b(?:served|enlisted|commissioned|inducted|drafted|joined|entered|volunteered|officer|soldier|sailor|aviator|pilot|captain|colonel|lieutenant|major|general|sergeant|corporal|private|veteran|military service|active duty|deployed|fought|commanded|member of|retired from)\b",re.I)
+SIGNAL=re.compile(r"\b(?:served|enlisted|commissioned|inducted|drafted|joined|entered|volunteered|officer|soldier|sailor|aviator|pilot|captain|colonel|lieutenant|major|general|sergeant|corporal|private|veteran|military service|active duty|deployed|fought|commanded|member of|retired from|combat tours?|tours? of duty|stationed|combat veteran)\b",re.I)
 NEG=re.compile(r"\b(?:never served in (?:the )?(?:military|armed forces)|no military service|did not serve in (?:the )?(?:military|armed forces))\b",re.I)
 def parse_service(bio,source):
     rows=[]
@@ -53,6 +54,12 @@ def parse_service(bio,source):
                 if re.search(p,clause,re.I):branches.append(name)
         wars=[name for name,p in WARS.items() if re.search(p,clause,re.I)]
         if branches and re.search(r"\b(?:South )?Vietnam\b",clause,re.I) and not re.search(r"\b(?:opposed|protested|against|committee|visited|ambassador|negotiat)\b",clause,re.I) and "Vietnam War" not in wars: wars.append("Vietnam War")
+        # Distinguish post-2001 Iraq from Desert Storm; do not infer war from service dates alone.
+        deployment=re.search(r"\b(?:served|deployed|stationed|combat|tours? of duty|duty|fought|veteran|military service)\b",clause,re.I)
+        if deployment and not re.search(r"\b(?:committee|ambassador|visited|opposed|protested|negotiated|civilian)\b",clause,re.I):
+            if re.search(r"\bAfghanistan\b",clause,re.I) and "War in Afghanistan" not in wars: wars.append("War in Afghanistan")
+            if re.search(r"\bIraq\b",clause,re.I) and "Iraq War" not in wars and "Gulf War" not in wars and not re.search(r"\b(?:1990|1991|1992)\b",clause): wars.append("Iraq War")
+        if any(w in wars for w in ("Iraq War","War in Afghanistan")) and "Global War on Terror" not in wars: wars.append("Global War on Terror")
         if not branches and not wars:continue
         if not branches:branches=["Branch unspecified"]
         # Only explicitly military contexts count; a congressional committee or
@@ -99,7 +106,7 @@ def build_military(bios,expected,out,directory=None):
         bio=bios.get(id,"")
         rows=parse_service(bio,"https://bioguide.congress.gov/search/bio/"+id)
         for row in parse_service(directory.get(id,""),"https://www.govinfo.gov/content/pkg/CDIR-2026-02-20/text/CDIR-2026-02-20.txt"):
-            if not any(r["branch"]==row["branch"] and r.get("start_year")==row.get("start_year") and r.get("component")==row.get("component") for r in rows):rows.append(row)
+            if not any(r["branch"]==row["branch"] and r.get("start_year")==row.get("start_year") and r.get("component")==row.get("component") and set(row["wars"]).issubset(r["wars"]) for r in rows):rows.append(row)
         # Official House biography regression case, with exact identity match.
         if mname(expected[id])=="keith self":
             for row in parse_service("United States Army, 1975-1999, 2002-2003","https://history.house.gov/People/Detail/25769822999"):
@@ -108,6 +115,25 @@ def build_military(bios,expected,out,directory=None):
             branch,start,end=VIETNAM_VERIFIED[id]
             if not any("Vietnam War" in r["wars"] for r in rows):
                 rows.append({"branch":branch,"wars":["Vietnam War"],"start_year":start,"end_year":end,"evidence":"Documented Vietnam service; consult congressional biography for details.","source":"https://bioguide.congress.gov/search/bio/"+id})
+        # Official member biographies explicitly documenting deployments.
+        gwot={
+            ("daniel","crenshaw"):("United States Navy",["Iraq War","War in Afghanistan"],None,2016,"https://crenshaw.house.gov/biography"),
+            ("jason","crow"):("United States Army",["Iraq War","War in Afghanistan"],None,None,"https://crow.house.gov/about"),
+            ("joni","ernst"):("United States Army",["Iraq War"],2003,None,"https://www.ernst.senate.gov/about"),
+            ("tammy","duckworth"):("United States Army",["Iraq War"],None,None,"https://www.duckworth.senate.gov/about-tammy/biography"),
+        }
+        name=expected[id]["name"]
+        key=(name.get("first","").lower(),name.get("last","").lower())
+        if key==("dan","crenshaw"):key=("daniel","crenshaw")
+        if key in gwot:
+            branch,wars,start,end,source=gwot[key]
+            wars=wars+["Global War on Terror"]
+            if not any(set(wars).issubset(r["wars"]) for r in rows):
+                row={"branch":branch,"wars":wars,"evidence":"Official congressional biography documents wartime service.","source":source}
+                if start:row["start_year"]=start
+                if end:row["end_year"]=end
+                if key in (("joni","ernst"),("tammy","duckworth")):row["component"]="National Guard"
+                rows.append(row)
         records[id]=rows
         statuses[id]="documented" if rows else "explicit_no_service" if NEG.search(bio) else "not_documented" if bio else "missing_biography"
         for b in {r["branch"] for r in rows}:counts[b]+=1
@@ -116,6 +142,9 @@ def build_military(bios,expected,out,directory=None):
     assert len(parse_service("United States Army, 1975-1999, 2002-2003","test"))==2
     assert parse_service("served in the United States Navy, 1958-1981, during the Vietnam War","test")[0]["wars"]==["Vietnam War"]
     assert "Vietnam War" in parse_service("served in the United States Army in Vietnam, 1967-1968","test")[0]["wars"]
+    assert set(parse_service("served in the United States Army in Iraq and Afghanistan, 2004-2006","test")[0]["wars"])=={"Iraq War","War in Afghanistan","Global War on Terror"}
+    assert parse_service("served in the United States Army during Operation Enduring Freedom","test")[0]["wars"]==["Global War on Terror"]
+    assert "Iraq War" not in parse_service("served in the United States Army in Iraq during Operation Desert Storm, 1991","test")[0]["wars"]
     assert not parse_service("graduated from the United States Naval Academy, 1958","test")
     assert not parse_service("member of the Committee on Armed Services during World War II","test")
     assert parse_service("enlisted in the Union Army in 1861","test")[0]["branch"]=="Union Army"
