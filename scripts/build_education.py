@@ -283,6 +283,82 @@ def refresh_missing(bios, expected):
         if not bios.get(id) or not parse(bios[id]):bios[id]=bio
     return bios
 
+
+CDIR="https://www.govinfo.gov/content/pkg/CDIR-2026-02-20/text/CDIR-2026-02-20.txt"
+def current_directory(expected):
+    # Match names uniquely among all members serving in the 119th Congress.
+    # Require matching birth year where available; no fuzzy last-name-only joins.
+    def tokens(s):
+        s=unicodedata.normalize("NFKD",s).encode("ascii","ignore").decode()
+        return re.findall(r"[a-z0-9]+",s.lower())
+    cohort={id:m for id,m in expected.items() if any(t["start"]<"2027-01-03" and t["end"]>"2025-01-03" for t in m["terms"])}
+    result={}
+    report={"source":CDIR,"compilation_cutoff":"2025-10-01","cohort":len(cohort),"matched":[],"unmatched":[]}
+    try:
+        req=urllib.request.Request(CDIR,headers={"User-Agent":"CongressAtlas/1.0"})
+        with urllib.request.urlopen(req,timeout=90) as f: raw=f.read().decode("utf-8","replace")
+    except Exception as exc:
+        print("Directory unavailable:",exc,flush=True)
+        report["unmatched"]=list(cohort)
+        return result,report
+    # Biographies begin with uppercase name and party and end at a blank line.
+    for match in re.finditer(r"(?m)^[ \t]*([A-Z][A-Z .,'’\"()\-]+?),\s+(?:Republican|Democrat|Independent|Nonpartisan)\b[^\n]*(?:\n(?![ \t]*\n)[^\n]+)*",raw):
+        block=" ".join(match[0].split())
+        if "education:" not in block.lower() and "born" not in block.lower():continue
+        name=match[1]
+        ts=set(tokens(name))
+        birth=re.search(r"\bborn\b[^;]{0,180}\b(19\d{2}|20\d{2})\b",block,re.I)
+        hits=[]
+        for id,m in cohort.items():
+            n=m["name"]
+            last=set(tokens(n["last"]))
+            first=set(tokens(n.get("first",""))+tokens(n.get("nickname","")))
+            official=set(tokens(n.get("official_full","")))
+            if not last.issubset(ts):continue
+            if not (first&ts or (official and official==ts)):continue
+            by=m.get("bio",{}).get("birthday","")[:4]
+            if birth and by and birth[1]!=by:continue
+            hits.append(id)
+        if len(hits)!=1:continue
+        id=hits[0]
+        edu=re.search(r"\beducation:\s*(.*?)(?=;\s*(?:professional history|military service|election history|family|religion|awards|public service|organizations|married|political history)\s*:|$)",block,re.I)
+        if not edu:continue
+        result[id]=edu[1]
+    report["matched"]=sorted(result)
+    report["unmatched"]=sorted(set(cohort)-set(result))
+    print("119th directory matches",len(result),"of",len(cohort),flush=True)
+    return result,report
+def directory_rows(text):
+    # Parse only the education field. Degree-less institution mentions remain
+    # attendance, rather than inventing a degree or graduation.
+    rows=[]
+    for clause in re.split(r";",text):
+        clause=clause.strip()
+        if not clause:continue
+        if re.fullmatch(r"(?:19|20)\d{2}",clause) and rows and not rows[-1].get("year"):
+            rows[-1]["year"]=int(clause)
+            continue
+        found=parse(clause)
+        if not found:
+            parts=[p.strip() for p in clause.split(",")]
+            school=next((p for p in parts if named(p)),None)
+            if school:
+                found=parse("attended "+clause[clause.index(school):])
+        for e in found:
+            e["source"]=CDIR
+            e["evidence"]=clause
+            rows.append(e)
+    return rows
+def merge_rows(rows, new):
+    for e in new:
+        match=next((x for x in rows if norm(x["institution"])==norm(e["institution"]) and x["level"]==e["level"] and (x.get("year")==e.get("year") or not x.get("year") or not e.get("year"))),None)
+        if match:
+            if not match.get("year") and e.get("year"):match["year"]=e["year"]
+            if not match.get("degree") and e.get("degree"):match.update(degree=e["degree"],relation=e["relation"])
+            if not match.get("source"):match["source"]=e.get("source")
+        else:rows.append(e)
+    return rows
+
 def main():
     req=urllib.request.Request(URL,headers={"User-Agent":"CongressAtlas/1.0"})
     with urllib.request.urlopen(req,timeout=90) as r: blob=r.read()
@@ -299,11 +375,12 @@ def main():
     for filename in ("legislators-historical.json","legislators-current.json"):
         for m in json.loads((ROOT/"data"/filename).read_text()):
             expected[m["id"]["bioguide"]]=m
+    directory,coverage=current_directory(expected)
     bios=refresh_missing(bios,expected)
     statuses={}
     for id in expected:
         bio=bios.get(id,"")
-        education=supplement(id,parse(bio))
+        education=supplement(id,merge_rows(parse(bio),directory_rows(directory.get(id,""))))
         records[id]=education
         statuses[id]=education_status(bio,education)
         count[statuses[id]["status"]]+=1
@@ -334,6 +411,9 @@ def main():
     kh=parse("attended the public schools in La Marque, Tex., graduated, University of Texas at Austin; graduated, University of Texas School of Law 1967")
     assert {"United States Naval Academy","National War College"}.issubset({e["institution"] for e in mc}),mc
     assert any(e["institution"]=="University of Texas at Austin" and e["level"]=="law" and e.get("year")==1967 for e in kh),kh
+    coverage["education_status_counts"]=dict(Counter(statuses[id]["status"] for id in coverage["matched"]+coverage["unmatched"]))
+    coverage["unresolved"]=[{"id":id,"name":expected[id]["name"],"status":statuses[id]["status"]} for id in coverage["matched"]+coverage["unmatched"] if statuses[id]["status"] not in ("college_documented","no_college_documented")]
+    (OUT/"119th-coverage.json").write_text(json.dumps(coverage,indent=2))
     add_logos(institutions)
     from urllib.parse import quote
     for key,filename in {"columbia university":"ColumbiaSeal.png","university of virginia":"University of Virginia seal.svg","university of arkansas":"University of Arkansas seal.svg","university of mississippi":"University of Mississippi Full Logo.svg"}.items():
