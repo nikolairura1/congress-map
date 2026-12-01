@@ -20,7 +20,7 @@ def normalize(records):
     for m in records:
         for t in m["terms"]:
             s=datetime.date.fromisoformat(t["start"])
-            if ((s.year>=1935 and s.year%2 and s.month==1 and 3<s.day<=10) or historical_opening(t)) and not t.get("how"):
+            if ((s.year>=1935 and s.year%2 and s.month==1 and 3<s.day<=10) or s.isoformat()=="1971-01-21" or historical_opening(t)) and not t.get("how"):
                 counts[(t["type"],t["start"])]+=1
     for m in records:
         for t in m["terms"]:
