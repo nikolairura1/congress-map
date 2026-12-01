@@ -49,6 +49,7 @@ function roster(d){
  return rows;
 }
 let education={}, educationStatuses={}, institutions={}, conferences={}, lawGroups={}, selectedSchool="", selectedEntry=null;
+let military={}, militaryStatuses={}, militaryIndex={branches:[],wars:[]};
 const keyOf=s=>String(s).normalize("NFKC").trim().toLowerCase();
 function affiliation(e,date){
  if(e.verification==="unverified_secondary")return false;
@@ -56,7 +57,9 @@ function affiliation(e,date){
  const year=e.start_year||e.year;
  return year&&year<Number(date.slice(0,4));
 }
-function schoolMatch(x,date){return (education[x.m.id.bioguide]||[]).some(e=>{
+function schoolMatch(x,date){
+ if(selectedEntry?.military){return (military[x.m.id.bioguide]||[]).some(e=>{const year=Number(date.slice(0,4));if(!e.start_year||e.start_year>=year)return false;const f=selectedEntry.military;return f==="all"||f==="us"&&e.branch.startsWith("United States ")&&e.branch!=="United States Merchant Marine"||f==="branch"&&e.branch===selectedEntry.branch||f==="war"&&(e.wars||[]).includes(selectedEntry.war)&&(!selectedEntry.branch||e.branch===selectedEntry.branch)||f==="component"&&(e.component===selectedEntry.component||e.branch===selectedEntry.component);});}
+ return (education[x.m.id.bioguide]||[]).some(e=>{
  if(!selectedEntry||!affiliation(e,date))return false;
  const key=keyOf(e.institution);
  if(selectedEntry.lawGroup)return selectedEntry.schools.includes(key)&&e.level==="law";
@@ -80,11 +83,41 @@ function renderEducation(info,id,date){
  label.textContent=e.institution+(e.school!==e.institution?" ("+e.school+")":"")+" · "+(e.degree||e.relation)+(year?" · "+year:" · date unknown")+(year&&year>=Number(date.slice(0,4))?" (not established by selected date)":"");if(e.verification==="unverified_secondary")label.textContent+=" · Unverified secondary-source lead";label.title=e.evidence;line.append(label);if(e.source){const source=document.createElement("a");source.href=e.source;source.textContent="Source";source.target="_blank";source.rel="noopener";line.append(source);}block.append(line);}
  info.append(block);
 }
+function renderMilitary(info,id,date){
+ const block=document.createElement("div");block.className="education";
+ const title=document.createElement("strong");title.textContent="Military service";block.append(title);
+ const rows=military[id]||[],status=militaryStatuses[id];
+ if(!rows.length){const p=document.createElement("p");p.textContent=status==="explicit_no_service"?"No military service (explicitly documented).":status==="missing_biography"?"Military service unknown — biography unavailable.":status==="not_documented"?"Military service not documented in available biography.":"Military service data unavailable.";block.append(p);}
+ for(const e of rows){
+   const line=document.createElement("div");line.className="education-row";
+   const a=document.createElement("a");a.href=e.source;a.target="_blank";a.rel="noopener";a.textContent=e.branch;a.title=e.evidence;line.append(a);
+   const t=document.createElement("span");t.textContent=[e.component,e.start_year?(e.start_year+(e.end_year?"–"+e.end_year:"")):"Dates unknown",...(e.wars||[]),!(e.wars||[]).length?"Conflict not documented":null,e.start_year&&e.start_year>=Number(date.slice(0,4))?"Not established by selected date":null].filter(Boolean).join(" · ");t.title=e.evidence;line.append(t);block.append(line);
+ }
+ info.append(block);
+}
 const searchNorm=s=>keyOf(s).replace(/[^a-z0-9 ]/g,"").replace(/\s+/g," ");
 function searchEntries(){
  const q=searchNorm($("school-input").value);
  if(!q)return [];
  const entries=[], used=new Set();
+ const matches=terms=>terms.some(t=>searchNorm(t).includes(q));
+ const all=matches(["Military service","Veterans","All military institutions","Armed forces"]);
+ const us=matches(["United States Armed Forces","US military","Military service","Armed forces"]);
+ if(all)entries.push({military:"all",label:"Military service — all documented branches",depth:0});
+ if(us)entries.push({military:"us",label:"United States Armed Forces — all branches",depth:0});
+ const alias={"United States Army":["army","us army"],"United States Navy":["navy","us navy"],"United States Marine Corps":["marines","usmc"],"United States Air Force":["air force","usaf"],"United States Coast Guard":["coast guard","uscg"],"United States Space Force":["space force","ussf"]};
+ for(const b of militaryIndex.branches){
+   if(!all&&!us&&!matches([b.name,...(alias[b.name]||[])]))continue;
+   if(us&&!all&&!b.name.startsWith("United States "))continue;
+   entries.push({military:"branch",branch:b.name,label:b.name,depth:all||us?1:0});
+ }
+ for(const component of ["National Guard","Reserve"]){
+   if(all||matches([component,component==="Reserve"?"military reserves":"army national guard"]))entries.push({military:"component",component,label:component,depth:all?1:0});
+ }
+ const warAliases={"World War I":["wwi","ww1","first world war"],"World War II":["wwii","ww2","second world war"],"American Civil War":["civil war"],"American Revolutionary War":["revolutionary war"],"Mexican–American War":["mexican war"]};
+ for(const w of militaryIndex.wars){
+   if(matches([w.name,...(warAliases[w.name]||[])]))entries.push({military:"war",war:w.name,label:w.name+" — documented service",depth:0});
+ }
  function addUniversity(key,depth=0,withChildren=true){
    const i=institutions[key];if(!i)return;
    const id=key+"|";if(used.has(id))return;used.add(id);
@@ -132,8 +165,10 @@ $("school-input").onfocus=updateSchoolList;
 $("school-input").onkeydown=e=>{if(e.key==="Escape")$("school-results").hidden=true;if(e.key==="Enter"){e.preventDefault();const rows=searchEntries();if(rows.length)selectEntry(rows[0]);}};
 $("school-clear").onclick=()=>{selectedEntry=null;selectedSchool="";$("school-input").value="";$("school-count").textContent="";$("school-results").hidden=true;draw();};
 document.addEventListener("click",e=>{if(!e.target.closest(".school-tracker"))$("school-results").hidden=true;});
-Promise.all([json("data/education/members.json"),json("data/education/institutions.json"),json("data/education/conferences.json"),json("data/education/statuses.json"),json("data/education/law_groups.json")]).then(([a,b,c,s,l])=>{education=a;institutions=b;conferences=c;educationStatuses=s;lawGroups=l; $("school-count").textContent="Search universities, schools or conferences";}).catch(()=>{$("school-count").textContent="Education data not available in this deployment.";});
-function card(item){const {m,t,p}=item;const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");p1.textContent=[p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ");info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);if(t.reference_source){const src=document.createElement("a");src.href=t.reference_source;src.textContent="Official Senate historical service record";src.target="_blank";src.rel="noopener";info.append(src);}renderEducation(info,id,$("date").value);div.append(info);return div;}
+Promise.all([json("data/education/members.json"),json("data/education/institutions.json"),json("data/education/conferences.json"),json("data/education/statuses.json"),json("data/education/law_groups.json")]).then(([a,b,c,s,l])=>{education=a;institutions=b;conferences=c;educationStatuses=s;lawGroups=l; $("school-count").textContent="Search universities, conferences, military branches or wars";}).catch(()=>{$("school-count").textContent="Education data not available in this deployment.";});
+Promise.all([json("data/education/military-members.json"),json("data/education/military-statuses.json"),json("data/education/military-institutions.json")]).then(([m,s,i])=>{military=m;militaryStatuses=s;militaryIndex=i;if(selectedEntry?.military)draw();}).catch(()=>{});
+$("school-input").placeholder="Search institutions, military branches or wars";
+function card(item){const {m,t,p}=item;const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");p1.textContent=[p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ");info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);if(t.reference_source){const src=document.createElement("a");src.href=t.reference_source;src.textContent="Official Senate historical service record";src.target="_blank";src.rel="noopener";info.append(src);}renderEducation(info,id,$("date").value);renderMilitary(info,id,$("date").value);div.append(info);return div;}
 // House Radio-Television Gallery, updated 2026-11-30; sworn-in dates are
 // documented endpoints, not independently determined legal term dates.
 const houseVacancies=[["FL",1,"2025-01-03","2025-04-02","Matt Gaetz","Did not take office in the 119th Congress"],["FL",6,"2025-01-20","2025-04-02","Mike Waltz","Resignation"],["TX",18,"2025-03-05","2026-02-02","Sylvester Turner","Death"],["AZ",7,"2025-03-13","2025-11-12","Raúl Grijalva","Death"],["VA",11,"2025-05-21","2025-09-10","Gerald Connolly","Death"],["TN",7,"2025-07-20","2025-12-04","Mark Green","Resignation"],["NJ",11,"2025-11-20","2026-04-20","Mikie Sherrill","Resignation"],["GA",14,"2026-01-05","2026-04-14","Marjorie Taylor Greene","Resignation"],["CA",1,"2026-01-06","2026-06-10","Doug LaMalfa","Death"],["CA",14,"2026-04-14","2026-09-02","Eric Swalwell","Resignation"],["TX",23,"2026-04-14",null,"Tony Gonzales","Resignation"],["FL",20,"2026-04-21",null,"Sheila Cherfilus-McCormick","Resignation"],["GA",13,"2026-04-22","2026-09-01","David Scott","Death"],["OK",1,"2026-11-27","2026-11-30","Kevin Hern","Resignation"]];
