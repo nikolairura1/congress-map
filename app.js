@@ -87,7 +87,7 @@ function affiliation(e,date){
  return year&&year<Number(date.slice(0,4));
 }
 function schoolMatch(x,date){
- if(selectedEntry?.military){return (military[x.m.id.bioguide]||[]).some(e=>{const year=Number(date.slice(0,4));if(e.start_year?e.start_year>=year:date<"2026-02-20")return false;const f=selectedEntry.military;return f==="all"||f==="us"&&((e.branch.startsWith("United States ")&&e.branch!=="United States Merchant Marine")||["National Guard","Union Army"].includes(e.branch))||f==="confederate"&&["Confederate States Army","Confederate States Navy"].includes(e.branch)||f==="branch"&&e.branch===selectedEntry.branch||f==="war"&&(e.wars||[]).includes(selectedEntry.war)&&(!selectedEntry.branch||e.branch===selectedEntry.branch)||f==="reserveBranch"&&e.component==="Reserve"&&e.branch===selectedEntry.branch||f==="component"&&(e.component===selectedEntry.component||e.branch===selectedEntry.component);});}
+ if(selectedEntry?.military){return (military[x.m.id.bioguide]||[]).some(e=>{const year=Number(date.slice(0,4));if(e.start_year?e.start_year>=year:date<"2026-02-20")return false;const f=selectedEntry.military;return f==="all"||f==="us"&&((e.branch.startsWith("United States ")&&e.branch!=="United States Merchant Marine")||["National Guard","Union Army","Continental Army"].includes(e.branch))||f==="confederate"&&["Confederate States Army","Confederate States Navy"].includes(e.branch)||f==="branch"&&(e.branch===selectedEntry.branch||selectedEntry.branch==="United States Army"&&["Union Army","Continental Army"].includes(e.branch))||f==="war"&&(e.wars||[]).includes(selectedEntry.war)&&(!selectedEntry.branch||e.branch===selectedEntry.branch)||f==="reserveBranch"&&e.component==="Reserve"&&e.branch===selectedEntry.branch||f==="component"&&(e.component===selectedEntry.component||e.branch===selectedEntry.component);});}
  return (education[x.m.id.bioguide]||[]).some(e=>{
  if(!selectedEntry||!affiliation(e,date))return false;
  const key=keyOf(e.institution);
@@ -150,7 +150,7 @@ function searchEntries(){
  const conf=matches(["Confederate Military","Confederate States military","Confederacy","CSA","CSN"]);
  const reserveQuery=matches(["reserve","reserves","military reserves"]) && q.length>=3;
  const branchTree=[
-   ["United States Army","Army",["us army"],true],
+   ["United States Army","Army",["us army","Union Army","Continental Army"],true],
    ["United States Navy","Navy",["us navy"],true],
    ["United States Marine Corps","Marine Corps",["marines","usmc"],true],
    ["United States Air Force","Air Force",["usaf"],true],
@@ -169,6 +169,7 @@ function searchEntries(){
      if(!(all||us||matches([branch,label,...aliases,...(reserve?[label+" Reserve",label+" Reserves"]:[])])||(reserve&&reserveQuery)))continue;
      militaryRows.push(branch==="National Guard"?{military:"component",component:"National Guard",label,depth:depth+1,logo:branchLogo(branch),symbol:"⚔"}:branchEntry(branch,label,depth+1));
      if(reserve)militaryRows.push({military:"reserveBranch",branch,label:label+" Reserve",depth:depth+2,logo:branchLogo(branch+" Reserve"),symbol:"⚔"});
+     if(branch==="United States Army")for(const historical of ["Union Army","Continental Army"])militaryRows.push(branchEntry(historical,historical,depth+2));
    }
  }
  const confBranches=[["Confederate States Army","Confederate Army"],["Confederate States Navy","Confederate Navy"]];
@@ -177,7 +178,7 @@ function searchEntries(){
    militaryRows.push({military:"confederate",label:"Confederate Military",depth,logo:branchLogo("Confederate States Army"),symbol:"⚔"});
    for(const [branch,label] of confBranches)militaryRows.push(branchEntry(branch,label,depth+1));
  }
- const otherBranches=[["Continental Army","Continental Army"],["Union Army","Union Army"],["State militia","State militia"],["United States Merchant Marine","Merchant Marine"]];
+ const otherBranches=[["State militia","State militia"],["United States Merchant Marine","Merchant Marine"]];
  const other=otherBranches.filter(([branch,label])=>all||matches([branch,label]));
  if(other.length)for(const [branch,label] of other)militaryRows.push(branchEntry(branch,label,all?1:0));
  entries.push(...militaryRows);
