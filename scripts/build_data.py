@@ -11,10 +11,13 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["git","clone","--depth","1",SOURCE,tmp],check=True)
     plans = defaultdict(list)
     paths = sorted((pathlib.Path(tmp)/"GeoJson").glob("*.geojson"))
-    for path in paths:
+    print("Reading",len(paths),"source files",flush=True)
+    for i,path in enumerate(paths):
+        if i%20==0: print("Import",i,"/",len(paths),path.name,flush=True)
         if not re.search(r"\d_to_\d+\.geojson$",path.name): continue
         frame = gpd.read_file(path).to_crs("EPSG:4326")
-        # Dissolve unsimplified geometry first to avoid internal seam artifacts.
+        # Bound geometric complexity before serialization and state unions.
+        frame.geometry = frame.geometry.simplify(0.002, preserve_topology=True)
         # Retain only the fields used by the atlas before JSON serialization.
         # Source metadata includes pandas Timestamp values.
         frame = frame.rename(columns={k:k.lower() for k in frame.columns if k != frame.geometry.name})
@@ -37,11 +40,12 @@ with tempfile.TemporaryDirectory() as tmp:
         if hasattr(g,"geoms"): return [p for part in g.geoms for p in polygons(part)]
         return []
     def dissolve(gs):
-        g=union_all([p for x in gs for p in polygons(make_valid(x))])
+        # Work on simplified, precision-snapped polygons, not raw census vertices.
+        g=union_all([p for x in gs for p in polygons(x if x.is_valid else x.buffer(0))],grid_size=0.001)
         # Close narrow cracks in the historical source, then discard tiny
         # interior sliver holes. Retain substantive lakes and islands.
-        g=g.buffer(0.001).buffer(-0.001)
-        g=union_all([Polygon(p.exterior,[h for h in p.interiors if Polygon(h).area>0.0001]) for p in polygons(g)])
+        g=g.buffer(0.003,quad_segs=1).buffer(-0.003,quad_segs=1)
+        g=union_all([Polygon(p.exterior,[h for h in p.interiors if Polygon(h).area>0.001]) for p in polygons(g)],grid_size=0.001)
         return g.simplify(0.002,preserve_topology=True)
     names="Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico|Guam|American Samoa|Virgin Islands|Northern Mariana Islands".split("|")
     codes="AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR GU AS VI MP".split()
@@ -57,11 +61,13 @@ with tempfile.TemporaryDirectory() as tmp:
                     end=f"{1789+2*c}-03-04" if c<73 else f"{1935+2*(c-73)}-01-03"
                     if t["start"]<end and t["end"]>begin:
                         terms[c,t["state"],t["type"]].append(t)
+    print("Membership indexed; building state outlines",flush=True)
     state_cache={}
     raw_groups={}
     dissolved_cache={}
     simplified_cache={}
-    for congress,features in plans.items():
+    for congress,features in sorted(plans.items()):
+        print("State outlines: Congress",congress,"cached plans",len(dissolved_cache),flush=True)
         grouped=defaultdict(list)
         for f in features:
             if f["geometry"]: grouped[code(f["properties"]["state"])].append(f)
@@ -73,7 +79,8 @@ with tempfile.TemporaryDirectory() as tmp:
         raw_groups[congress]=grouped
     repairs=[]
     unmatched=[]
-    for congress,features in plans.items():
+    for congress,features in sorted(plans.items()):
+        print("Writing Congress",congress,flush=True)
         grouped=raw_groups[congress]
         expected={s for c,s,ch in terms if c==congress and ch=="sen"}
         expected|={s for c,s,ch in terms if c==congress and ch=="rep"}
@@ -120,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     if f["properties"]["district"]==0 and numbered: continue
                     k=id(f)
                     if k not in simplified_cache:
-                        simplified_cache[k]={"type":"Feature","properties":dict(f["properties"]),"geometry":mapping(shape(f["geometry"]).simplify(0.002,preserve_topology=True))}
+                        simplified_cache[k]={"type":"Feature","properties":dict(f["properties"]),"geometry":f["geometry"]}
                     house.append(simplified_cache[k])
                 if not existing and roster:
                     unmatched.append({"congress":congress,"state":s,"districts":sorted(str(d) for d in ds),"reason":"missing numbered geometry"})
