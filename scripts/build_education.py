@@ -80,6 +80,9 @@ def identity(s):
     s=clean_school(s)
     k=norm(s)
     if k in SHORT:return SHORT[k]
+    if k in ("columbia college","king\x27s college","kings college"):
+        # Unqualified names may refer to other colleges; do not guess.
+        return s
     if k in PARENTS:return PARENTS[k]
     if k in aliases:return aliases[k]
     if k in KNOWN:return KNOWN[k]
@@ -115,6 +118,25 @@ def subdivision(e):
     if k in ("harvard college","yale college","united states naval academy","united states military academy"):return "Undergraduate"
     return ""
 
+
+# Historical aliases require context where the name is ambiguous.
+SHORT.update({"denver university":"University of Denver","louisville university":"University of Louisville","university of dublin":"Trinity College Dublin","trinity college dublin":"Trinity College Dublin","columbia university in the city of new york":"Columbia University","king's college new york":"Columbia University","kings college new york":"Columbia University","columbia college new york":"Columbia University","univ. of virginia":"University of Virginia","univ of virginia":"University of Virginia","university of va":"University of Virginia","university of va.":"University of Virginia"})
+# Explicitly sourced supplemental records, retained separately from parsed text.
+SUPPLEMENTS={
+"C000567":[("University of Mississippi","B.A.",1959,"undergraduate","degree","https://www.govinfo.gov/content/pkg/CDIR-2016-02-12/html/CDIR-2016-02-12-MS-S-1.htm"),("University of Mississippi Law School","J.D.",1965,"law","degree","https://www.govinfo.gov/content/pkg/CDIR-2016-02-12/html/CDIR-2016-02-12-MS-S-1.htm"),("Trinity College Dublin","",1963,"graduate","attendance","https://www.govinfo.gov/content/pkg/CDIR-2016-02-12/html/CDIR-2016-02-12-MS-S-1.htm")],
+"E000285":[("Sheridan High School","",1962,"secondary","graduated","https://www.cookpolitical.com/custom_entity/331016"),("George Washington University","",1966,"undergraduate","graduated","https://www.govinfo.gov/content/pkg/CDIR-2016-02-12/html/CDIR-2016-02-12-WY-S-1.htm"),("University of Denver","M.B.A.",1968,"graduate","degree","https://www.govinfo.gov/content/pkg/CDIR-2016-02-12/html/CDIR-2016-02-12-WY-S-1.htm")],
+"L000403":[("University of Louisville Law School","",1851,"law","graduated","https://academic.oup.com/american-national-biography/reference/63042/reference-article-abstract/570456829?login=false")],
+"D000457":[("Brandon Academy","",None,"secondary","attendance","https://history.house.gov/People/Detail/12404"),("Canandaigua Academy","",1832,"secondary","attendance","https://history.house.gov/People/Detail/12404")]
+}
+def supplement(id,rows):
+    for school,degree,year,lev,relation,source in SUPPLEMENTS.get(id,[]):
+        e={"school":school,"institution":identity(school),"level":lev,"relation":relation,"source":source,"evidence":"Documented in linked supplementary biography or Congressional Directory."}
+        if degree:e["degree"]=degree
+        if year:e["year"]=year
+        e["subdivision"]=subdivision(e)
+        if not any(norm(x["institution"])==norm(e["institution"]) and x.get("level")==lev and x.get("year")==year for x in rows):rows.append(e)
+    return rows
+
 def named(s):
     return bool(re.search(SCHOOL,s,re.I) and re.search(r"[A-Z][a-z]",s) and not re.fullmatch(r"(?:public|private|common|district|local|country|rural|high|grammar|elementary|secondary|preparatory|law|medical|business|normal) schools?",s,re.I))
 def parse(bio):
@@ -128,7 +150,7 @@ def parse(bio):
         clause=clause.strip()
         if not clause: continue
         degree=re.match(r"^("+DEG+r")\s*,\s*([^,;]+)(?:,\s*([^;]+))?",clause,re.I)
-        action=re.search(r"\b(graduated from|was graduated from|graduated at|graduated,|graduated|attended|studied at|enrolled at|received (?:a |an )?(?:degree|doctorate) from)\s+(?:the\s+)?(.+)",clause,re.I)
+        action=re.search(r"\b(graduated from|was graduated from|graduated at|graduated,|graduated|attended|studied at|enrolled at|entered|completed preparatory studies in|received (?:a |an )?(?:degree|doctorate) (?:from|in [^,;]+,)|studied [^;]{1,90}? at)\s+(?:the\s+)?(.+)",clause,re.I)
         faculty=re.search(r"\b(?:professor|lecturer|instructor|faculty member|teacher)\b.{0,70}?\b(?:at|of)\s+(.+)",clause,re.I)
         rec=None
         if degree:
@@ -147,8 +169,11 @@ def parse(bio):
         school=clean_school(rec["school"])
         if not named(school):continue
         rec["school"]=school
-        rec["institution"]=identity(school)
-        rec["level"]=level(rec)
+        if norm(school) in ("columbia college","king's college","kings college") and re.search(r"\b(?:New York|N\. ?Y\.)",clause,re.I):
+            rec["institution"]="Columbia University"
+        else:rec["institution"]=identity(school)
+        if norm(school) in ("brandon academy","canandaigua academy"):rec["preparatory"]=True
+        rec["level"]="secondary" if rec.get("preparatory") or "preparatory studies" in clause.lower() else level(rec)
         rec["subdivision"]=subdivision(rec)
         rec["evidence"]=clause
         years=re.findall(r"\b(?:17|18|19|20)\d{2}\b",clause)
@@ -204,7 +229,7 @@ def add_logos(institutions):
 
 
 def education_status(bio, rows):
-    if not bio or not bio.strip():return {"status":"missing_biography"}
+    if not rows and (not bio or not bio.strip()):return {"status":"missing_biography"}
     college=any(e["relation"] in ("degree","graduated","attendance") and e["level"]!="secondary" and not re.search(r"\b(?:high|grammar|elementary|preparatory|secondary) school\b",e["school"],re.I) for e in rows)
     explicit=re.search(r"\b(?:never attended (?:a )?(?:college|university)|did not attend (?:a )?(?:college|university)|had no (?:college|university) education|received no (?:college|university) education|never went to college|no formal education)\b",bio,re.I)
     if college:return {"status":"college_documented"}
@@ -270,7 +295,7 @@ def main():
     statuses={}
     for id in expected:
         bio=bios.get(id,"")
-        education=parse(bio)
+        education=supplement(id,parse(bio))
         records[id]=education
         statuses[id]=education_status(bio,education)
         count[statuses[id]["status"]]+=1
@@ -302,6 +327,10 @@ def main():
     assert {"United States Naval Academy","National War College"}.issubset({e["institution"] for e in mc}),mc
     assert any(e["institution"]=="University of Texas at Austin" and e["level"]=="law" and e.get("year")==1967 for e in kh),kh
     add_logos(institutions)
+    from urllib.parse import quote
+    for key,filename in {"columbia university":"ColumbiaSeal.png","university of virginia":"University of Virginia seal.svg"}.items():
+        if key in institutions:
+            institutions[key].update(logo="https://commons.wikimedia.org/wiki/Special:FilePath/"+quote(filename,safe="")+"?width=96",logo_source="https://commons.wikimedia.org/wiki/File:"+quote(filename,safe=""),logo_type="seal")
     count["institutions_with_logos"]=sum("logo" in i for i in institutions.values())
     for name,obj in [("members",records),("statuses",statuses),("institutions",institutions),("conferences",CONFERENCES),("law_groups",{"T14":T14}),("audit",{**count,"institutions":len(institutions),"source":URL,"method":"Conservative rule-based extraction; incomplete and not independently validated"})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
