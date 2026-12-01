@@ -14,6 +14,12 @@ const today=()=>new Date().toISOString().slice(0,10);
 const beginning=c=>c===73?"1933-03-04":c>=74?(1935+2*(c-74))+"-01-03":(1789+2*(c-1))+"-03-04";
 function congress(d){let c=1;while(c<200&&beginning(c+1)<=d)c++;return c;}
 function party(t,d){const changes=(t.party_affiliations||[]).filter(a=>a.start<=d).sort((a,b)=>b.start.localeCompare(a.start));return changes[0]?.party||t.party||"Unknown";}
+const partyMonograms={"Democrat":"D","Republican":"R","Independent":"I","Whig":"W","Federalist":"F","Democratic-Republican":"DR","Progressive":"P","American":"A","Free Soil":"FS","Populist":"Pop","National Republican":"NR","Anti-Jacksonian":"AJ","Liberty":"L","Readjuster":"Re","Conservative":"C","Farmer-Labor":"FL","Unknown":"?"};
+function partyMonogram(p){return partyMonograms[p]||String(p||"?").split(/[\s-]+/).map(w=>w[0]||"").join("").slice(0,3).toUpperCase();}
+function partyBadge(ctx,p,x,y){
+ ctx.save();ctx.beginPath();ctx.arc(x,y,8,0,Math.PI*2);ctx.fillStyle=colors[p]||"#988767";ctx.fill();ctx.strokeStyle="#555";ctx.lineWidth=.6;ctx.stroke();
+ ctx.fillStyle="#fff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.font="bold "+(partyMonogram(p).length>1?8:11)+"px Century Schoolbook, Georgia, serif";ctx.fillText(partyMonogram(p),x,y+.5);ctx.restore();
+}
 function full(m){return m.name.official_full||[m.name.first,m.name.middle,m.name.last,m.name.suffix].filter(Boolean).join(" ");}
 const admission={"DE":"1787-12-07","PA":"1787-12-12","NJ":"1787-12-18","GA":"1788-01-02","CT":"1788-01-09","MA":"1788-02-06","MD":"1788-04-28","SC":"1788-05-23","NH":"1788-06-21","VA":"1788-06-25","NY":"1788-07-26","NC":"1789-11-21","RI":"1790-05-29","VT":"1791-03-04","KY":"1792-06-01","TN":"1796-06-01","OH":"1803-03-01","LA":"1812-04-30","IN":"1816-12-11","MS":"1817-12-10","IL":"1818-12-03","AL":"1819-12-14","ME":"1820-03-15","MO":"1821-08-10","AR":"1836-06-15","MI":"1837-01-26","FL":"1845-03-03","TX":"1845-12-29","IA":"1846-12-28","WI":"1848-05-29","CA":"1850-09-09","MN":"1858-05-11","OR":"1859-02-14","KS":"1861-01-29","WV":"1863-06-20","NV":"1864-10-31","NE":"1867-03-01","CO":"1876-08-01","ND":"1889-11-02","SD":"1889-11-02","MT":"1889-11-08","WA":"1889-11-11","ID":"1890-07-03","WY":"1890-07-10","UT":"1896-01-04","OK":"1907-11-16","NM":"1912-01-06","AZ":"1912-02-14","AK":"1959-01-03","HI":"1959-08-21"};
 const firstSenators={TX:"1846-02-21",IA:"1848-12-07",WI:"1848-06-08"};
@@ -237,7 +243,7 @@ document.addEventListener("click",e=>{if(!e.target.closest(".school-tracker"))$(
 Promise.all([json("data/education/members.json"),json("data/education/institutions.json"),json("data/education/conferences.json"),json("data/education/statuses.json"),json("data/education/law_groups.json")]).then(([a,b,c,s,l])=>{education=a;institutions=b;conferences=c;educationStatuses=s;lawGroups=l; $("school-count").textContent="Search universities, conferences, military branches or wars";}).catch(()=>{$("school-count").textContent="Education data not available in this deployment.";});
 Promise.all([json("data/education/military-members.json"),json("data/education/military-statuses.json"),json("data/education/military-institutions.json")]).then(([m,s,i])=>{military=m;militaryStatuses=s;militaryIndex=i;if(selectedEntry?.military)draw();}).catch(()=>{});
 $("school-input").placeholder="Search institutions, military branches or wars";
-function card(item){const {m,t,p}=item;const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");p1.textContent=[p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ");info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);if(t.reference_source){const src=document.createElement("a");src.href=t.reference_source;src.textContent="Official Senate historical service record";src.target="_blank";src.rel="noopener";info.append(src);}renderEducation(info,id,$("date").value);renderMilitary(info,id,$("date").value);div.append(info);return div;}
+function card(item){const {m,t,p}=item;const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");const badge=document.createElement("span");badge.textContent=partyMonogram(p);badge.title=p;badge.setAttribute("aria-hidden","true");badge.style.cssText="display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 3px;border-radius:50%;color:white;font:bold 11px Georgia,serif;margin-right:5px;background:"+(colors[p]||"#988767");p1.append(badge,document.createTextNode([p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ")));info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);if(t.reference_source){const src=document.createElement("a");src.href=t.reference_source;src.textContent="Official Senate historical service record";src.target="_blank";src.rel="noopener";info.append(src);}renderEducation(info,id,$("date").value);renderMilitary(info,id,$("date").value);div.append(info);return div;}
 // House Radio-Television Gallery, updated 2026-11-30; sworn-in dates are
 // documented endpoints, not independently determined legal term dates.
 const houseVacancies=[["FL",1,"2025-01-03","2025-04-02","Matt Gaetz","Did not take office in the 119th Congress"],["FL",6,"2025-01-20","2025-04-02","Mike Waltz","Resignation"],["TX",18,"2025-03-05","2026-02-02","Sylvester Turner","Death"],["AZ",7,"2025-03-13","2025-11-12","Raúl Grijalva","Death"],["VA",11,"2025-05-21","2025-09-10","Gerald Connolly","Death"],["TN",7,"2025-07-20","2025-12-04","Mark Green","Resignation"],["NJ",11,"2025-11-20","2026-04-20","Mikie Sherrill","Resignation"],["GA",14,"2026-01-05","2026-04-14","Marjorie Taylor Greene","Resignation"],["CA",1,"2026-01-06","2026-06-10","Doug LaMalfa","Death"],["CA",14,"2026-04-14","2026-09-02","Eric Swalwell","Resignation"],["TX",23,"2026-04-14",null,"Tony Gonzales","Resignation"],["FL",20,"2026-04-21",null,"Sheila Cherfilus-McCormick","Resignation"],["GA",13,"2026-04-22","2026-09-01","David Scott","Death"],["OK",1,"2026-11-27","2026-11-30","Kevin Hern","Resignation"]];
@@ -326,30 +332,45 @@ Promise.all(["legislators-current.json","legislators-historical.json","membershi
    ctx.save();ctx.beginPath();ctx.rect(12,top,w-24,bottom-top);ctx.clip();
    ctx.fillStyle="#dce7ee";ctx.fillRect(12,top,w-24,bottom-top);
    const patterns=new Map();
-   function path(poly){
-     for(const ring of poly){
-       if(!ring.length)continue;
-       let last;
-       for(const xy of ring){
-         const p=projection(xy);
-         if(!Number.isFinite(p.x)||!Number.isFinite(p.y))continue;
-         if(!last)ctx.moveTo(p.x,p.y);else ctx.lineTo(p.x,p.y);
-         last=p;
+   function polys(row){const g=row.f.geometry;return !g?[]:g.type==="Polygon"?[g.coordinates]:g.type==="MultiPolygon"?g.coordinates:[];}
+   function drawRows(group,project){
+     for(const row of group){
+       const pp=polys(row);if(!pp.length)continue;
+       ctx.beginPath();
+       for(const poly of pp)for(const ring of poly){
+         let started=false;
+         for(const xy of ring){const p=project(xy);if(!Number.isFinite(p.x)||!Number.isFinite(p.y))continue;if(started)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y);started=true;}
+         if(started)ctx.closePath();
        }
-       if(last)ctx.closePath();
+       let fill=row.color;
+       if(!snapshot.entry&&row.parties.length>1){
+         const k=row.parties.join("|");if(!patterns.has(k))patterns.set(k,stripe(ctx,row.parties));fill=patterns.get(k);
+       }
+       ctx.fillStyle=fill;ctx.fill("evenodd");ctx.strokeStyle="#555";ctx.lineWidth=.65;ctx.stroke();
      }
    }
-   for(const row of classified){
-     const geom=row.f.geometry;if(!geom)continue;
-     const polys=geom.type==="Polygon"?[geom.coordinates]:geom.type==="MultiPolygon"?geom.coordinates:[];
-     if(!polys.length)continue;
-     ctx.beginPath();for(const poly of polys)path(poly);
-     let fill=row.color;
-     if(!snapshot.entry&&row.parties.length>1){
-       const k=row.parties.join("|");if(!patterns.has(k))patterns.set(k,stripe(ctx,row.parties));fill=patterns.get(k);
+   drawRows(classified.filter(row=>!["AK","HI"].includes(row.s)),projection);
+   function inset(state,label,x,y,width,height,centralLongitude){
+     if(d<admission[state])return;
+     const group=classified.filter(row=>row.s===state);
+     if(!group.length)return;
+     // Unwrap longitude around the state's central meridian (Alaska crosses the date line).
+     const raw=xy=>{let lon=xy[0];while(lon-centralLongitude>180)lon-=360;while(lon-centralLongitude< -180)lon+=360;const p=map.project([xy[1],lon],4);return {x:p.x,y:p.y};};
+     let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+     for(const row of group)for(const poly of polys(row))for(const ring of poly)for(const xy of ring){
+       const p=raw(xy);if(!Number.isFinite(p.x)||!Number.isFinite(p.y))continue;
+       minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);
      }
-     ctx.fillStyle=fill;ctx.fill("evenodd");ctx.strokeStyle="#555";ctx.lineWidth=.65;ctx.stroke();
+     if(!Number.isFinite(minX))return;
+     const sx=Math.max(1,maxX-minX),sy=Math.max(1,maxY-minY),scale=Math.min((width-12)/sx,(height-23)/sy);
+     const project=xy=>{const p=raw(xy);return {x:x+width/2+(p.x-(minX+maxX)/2)*scale,y:y+17+(height-23)/2+(p.y-(minY+maxY)/2)*scale};};
+     ctx.save();ctx.fillStyle="#dce7ee";ctx.fillRect(x,y,width,height);
+     ctx.beginPath();ctx.rect(x+1,y+16,width-2,height-17);ctx.clip();drawRows(group,project);ctx.restore();
+     ctx.strokeStyle="#555";ctx.lineWidth=.8;ctx.strokeRect(x,y,width,height);
+     ctx.fillStyle="#252525";ctx.font="12px Century Schoolbook, Georgia, serif";ctx.textAlign="left";ctx.fillText(label,x+6,y+13);
    }
+   inset("AK","Alaska",20,bottom-100,150,94,-150);
+   inset("HI","Hawaii",176,bottom-78,110,72,-157);
    ctx.restore();ctx.strokeStyle="#333";ctx.lineWidth=1;ctx.strokeRect(12,top,w-24,bottom-top);
    ctx.textAlign="left";ctx.font="13px Century Schoolbook, Georgia, serif";
    if(snapshot.entry){
@@ -359,8 +380,8 @@ Promise.all(["legislators-current.json","legislators-historical.json","membershi
    }else{
      let x=16;const counts={};for(const row of rows)counts[row.p]=(counts[row.p]||0)+1;
      for(const [p,n] of Object.entries(counts).sort((a,b)=>b[1]-a[1])){
-       const label=p+" "+n,sz=ctx.measureText(label).width+25;if(x+sz>w-12)break;
-       ctx.fillStyle=colors[p]||"#988767";ctx.fillRect(x,bottom+9,11,11);ctx.fillStyle="#252525";ctx.fillText(label,x+15,bottom+19);x+=sz;
+       const label=p+" "+n,sz=ctx.measureText(label).width+30;if(x+sz>w-12)break;
+       partyBadge(ctx,p,x+8,bottom+15);ctx.fillStyle="#252525";ctx.fillText(label,x+20,bottom+19);x+=sz;
      }
    }
    ctx.fillStyle="#c7cbd1";ctx.fillRect(16,h-24,w-32,3);ctx.fillStyle="#651d28";ctx.fillRect(16,h-24,(w-32)*(i+1)/total,3);
