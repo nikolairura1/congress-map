@@ -433,6 +433,42 @@ def merge_rows(rows, new):
         else:rows.append(e)
     return rows
 
+
+def structured_fallback(ids):
+    # Only exact Bioguide ID joins; retain a link to each underlying statement.
+    from urllib.parse import urlencode
+    result={}
+    for start in range(0,len(ids),35):
+        values=" ".join(json.dumps(i) for i in ids[start:start+35])
+        query="""SELECT ?id ?person ?school ?schoolLabel ?statement ?degreeLabel ?end WHERE {
+          VALUES ?id { """+values+""" }
+          ?person wdt:P1157 ?id; p:P69 ?statement.
+          ?statement ps:P69 ?school.
+          OPTIONAL { ?statement pq:P512 ?degree }
+          OPTIONAL { ?statement pq:P582 ?end }
+          SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+        }"""
+        try:
+            req=urllib.request.Request("https://query.wikidata.org/sparql?"+urlencode({"query":query,"format":"json"}),headers={"User-Agent":"CongressAtlas/1.0 (https://github.com/nikolairura1/congress-map)","Accept":"application/sparql-results+json"})
+            with urllib.request.urlopen(req,timeout=25) as f: data=json.load(f)["results"]["bindings"]
+        except Exception as exc:
+            print("Structured education lookup failed",exc,flush=True);continue
+        for x in data:
+            id=x["id"]["value"];school=x["schoolLabel"]["value"];degree=x.get("degreeLabel",{}).get("value","")
+            if not named(school):continue
+            # This is a secondary-source lead, not an independently verified credential.
+            e={"school":school,"institution":identity(school),"relation":"attendance","evidence":"Wikidata education statement; requires source verification.","source":x["person"]["value"],"verification":"unverified_secondary"}
+            if degree:e["degree"]=degree
+            if re.search(r"\b(?:juris doctor|bachelor of laws|master of laws)\b",degree,re.I):e["level"]="law"
+            elif re.search(r"\bbachelor\b",degree,re.I):e["level"]="undergraduate"
+            elif re.search(r"\b(?:master|doctor of philosophy)\b",degree,re.I):e["level"]="graduate"
+            else:e["level"]=level(e)
+            e["subdivision"]=subdivision(e)
+            end=x.get("end",{}).get("value","")
+            if re.match(r"^\d{4}-",end):e["year"]=int(end[:4])
+            result.setdefault(id,[]).append(e)
+    return result
+
 def main():
     req=urllib.request.Request(URL,headers={"User-Agent":"CongressAtlas/1.0"})
     with urllib.request.urlopen(req,timeout=90) as r: blob=r.read()
@@ -452,11 +488,17 @@ def main():
     directory,coverage=current_directory(expected)
     bios=refresh_missing(bios,expected)
     statuses={}
+    cohort=coverage["matched"]+coverage["unmatched"]
+    unresolved=[id for id in cohort if education_status(bios.get(id,""),supplement(id,merge_rows(parse(bios.get(id,"")),directory_rows(directory.get(id,"")))))["status"] not in ("college_documented","no_college_documented")]
+    secondary=structured_fallback(unresolved)
     for id in expected:
         bio=bios.get(id,"")
         education=supplement(id,merge_rows(parse(bio),directory_rows(directory.get(id,""))))
         records[id]=education
         statuses[id]=education_status(bio,education)
+        if id in secondary:
+            statuses[id]["secondary_leads"]=secondary[id]
+            education.extend(secondary[id])
         count[statuses[id]["status"]]+=1
         if bio:count["biographies"]+=1
         if education:count["members_with_named_education"]+=1
@@ -486,7 +528,11 @@ def main():
     assert {"United States Naval Academy","National War College"}.issubset({e["institution"] for e in mc}),mc
     assert any(e["institution"]=="University of Texas at Austin" and e["level"]=="law" and e.get("year")==1967 for e in kh),kh
     coverage["education_status_counts"]=dict(Counter(statuses[id]["status"] for id in coverage["matched"]+coverage["unmatched"]))
+    coverage["secondary_lead_count"]=len(secondary)
     coverage["unresolved"]=[{"id":id,"name":expected[id]["name"],"status":statuses[id]["status"]} for id in coverage["matched"]+coverage["unmatched"] if statuses[id]["status"] not in ("college_documented","no_college_documented")]
+    for item in coverage["unresolved"]:
+        id=item["id"];item["directory_matched"]=id in directory;item["biography_available"]=bool(bios.get(id));item["secondary_leads"]=secondary.get(id,[])
+        print("UNRESOLVED_119",json.dumps(item,ensure_ascii=False),flush=True)
     (OUT/"119th-coverage.json").write_text(json.dumps(coverage,indent=2))
     for sample,want in {"William & Mary":"William & Mary","William and Mary College in Williamsburg":"William & Mary","Dartmouth Medical School":"Dartmouth College","University of Pennsylvania in Philadelphia":"University of Pennsylvania","University of Virginia at Charlottesville":"University of Virginia"}.items():
         assert identity(sample)==want,(sample,identity(sample),want)
