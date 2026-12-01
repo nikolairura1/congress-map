@@ -21,8 +21,15 @@ jobs:
       - run: pip install geopandas
       - run: python scripts/audit_members.py
       - run: python scripts/build_data.py
+      - name: Restore education cache
+        uses: actions/cache@v4
+        with:
+          path: data/education
+          key: education-${{ hashFiles('scripts/build_education.py') }}
+      - name: Build education index
+        run: test -s data/education/members.json && test -s data/education/institutions.json || python scripts/build_education.py
       - run: node --check app.js
-      - run: mkdir site && cp index.html style.css app.js site/ && cp -r data site/
+      - run: mkdir site && cp index.html style.css app.js site/ && cp -r data site/ && base64 -d assets/liberty.webp.b64 > site/liberty.webp
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
