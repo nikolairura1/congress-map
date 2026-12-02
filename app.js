@@ -187,9 +187,9 @@ function renderProfessions(info,id,date){
    const evidence=rows.filter(r=>r.profession===p);
    const e=evidence.find(r=>r.documented_by&&r.documented_by<=date||r.year&&r.year<Number(date.slice(0,4)))||evidence[0];
    const line=document.createElement("div");line.className="education-row";
-   militaryIcon(line,p==="Lawyers"?"⚖":"⚕");
-   const link=document.createElement("a");link.href=e.source;link.target="_blank";link.rel="noopener";link.textContent=p==="Lawyers"?"Lawyer / legal profession":"Physician";link.title=evidence.map(r=>r.evidence).join("\n");line.append(link);
-   const note=document.createElement("span");note.textContent=e.year?"Documented "+e.year:e.documented_by?"Documented before "+e.documented_by:"Date not established";line.append(note);block.append(line);
+   militaryIcon(line,({"Lawyers":"⚖","Physicians":"⚕","State legislature":"▤","State executive":"★","Federal executive":"◆"})[p]||"◆");
+   const link=document.createElement("a");link.href=e.source;link.target="_blank";link.rel="noopener";link.textContent=p==="Lawyers"?"Lawyer / legal profession":p==="Physicians"?"Physician":p;link.title=evidence.map(r=>r.evidence).join("\n");line.append(link);
+   const note=document.createElement("span");note.textContent=[e.office,e.year?"Documented "+e.year+(e.end_year?"–"+e.end_year:""):e.documented_by?"Documented before "+e.documented_by:"Date not established"].filter(Boolean).join(" · ");line.append(note);block.append(line);
  }
  info.append(block);
 }
@@ -215,9 +215,9 @@ function searchEntries(){
  const entries=[], used=new Set();
  const matches=terms=>terms.some(t=>searchNorm(t).includes(q));
  if(professionsLoaded){
-   const allProf=matches(["Professions","Occupations","Professional backgrounds"]);
-   for(const [profession,aliases,symbol] of [["Lawyers",["lawyer","attorney","attorneys","legal profession","barrister","prosecutor"],"⚖"],["Physicians",["doctor","doctors","physician","medical doctor","surgeon","medical profession"],"⚕"]]){
-     if(allProf||matches([profession,...aliases]))entries.push({profession,label:profession+" — documented professional background",symbol,depth:0});
+   const allProf=matches(["Professions","Occupations","Professional backgrounds"]);const gov=matches(["Government service","Public office","Government experience"]);
+   for(const [profession,aliases,symbol] of [["Lawyers",["lawyer","attorney","attorneys","legal profession","barrister","prosecutor"],"⚖"],["Physicians",["doctor","doctors","physician","medical doctor","surgeon","medical profession"],"⚕"],["State legislature",["state legislative service","state senator","state representative","state assembly","state house","state senate","state legislator"],"▤"],["State executive",["state executive service","governor","lieutenant governor","state attorney general","state government executive"],"★"],["Federal executive",["federal executive service","executive branch","cabinet","president","vice president","ambassador","federal agency","white house"],"◆"]]){
+     if(allProf||gov&&!["Lawyers","Physicians"].includes(profession)||matches([profession,...aliases]))entries.push({profession,label:profession+" — documented professional background",symbol,depth:0});
    }
  }
  const all=matches(["Military Service — All branches","Veterans","All military institutions","Armed forces"]);
