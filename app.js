@@ -329,11 +329,11 @@ function updateSession(d,c){
  const el=$("session");if(!el)return;
  const range=lame[c];const i=chamber==="rep"&&range?.length===4?2:0;
  const isLame=range?.[i]&&range[i]<=d&&d<=range[i+1];
- const opening=(c===92&&d<"1971-01-21")||(chamber==="rep"&&historicalOpenings[c]&&d<historicalOpenings[c])||members.flatMap(m=>m.terms||[]).some(t=>t.type===chamber&&t.legal_start&&t.legal_start<=d&&d<t.start);
+ const opening=({92:"1971-01-21",94:"1975-01-14",96:"1979-01-15"}[c]&&d<{92:"1971-01-21",94:"1975-01-14",96:"1979-01-15"}[c])||(chamber==="rep"&&historicalOpenings[c]&&d<historicalOpenings[c])||members.flatMap(m=>m.terms||[]).some(t=>t.type===chamber&&t.legal_start&&t.legal_start<=d&&d<t.start);
  el.textContent=isLame?" · Lame-duck session":opening?" · Before opening meeting":"";
  el.title=isLame?"Official Senate historical lame-duck session date range; includes recesses and pro forma meetings.":opening?"The first meeting is later than constitutional term commencement; some legal officeholder start dates are not independently verified.":"";
 }
-function representativeDate(c){return historicalOpenings[c]||beginning(c); }
+function representativeDate(c){return historicalOpenings[c]||({92:"1971-01-21",94:"1975-01-14",96:"1979-01-15"}[c])||beginning(c); }
 function setDate(d){$("date").value=d>today()?today():d<"1789-03-04"?"1789-03-04":d;draw();}
 $("date").max=today();$("date").value=today();
 (function initDateJump(){

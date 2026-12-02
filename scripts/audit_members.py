@@ -6,6 +6,7 @@ members={}
 # First House meeting for Congresses 1–73, transcribed from
 # https://history.house.gov/Institution/Session-Dates/All/
 HOUSE_OPENINGS = {i: f"{1789+2*(i-1)}-{md}" for i, md in enumerate("03-04 10-24 12-02 12-07 05-15 12-02 12-07 10-17 12-02 10-26 05-22 11-04 05-24 12-04 12-01 12-06 12-03 12-01 12-05 12-03 12-07 12-05 12-02 12-07 09-04 12-02 05-31 12-04 12-01 12-06 12-03 12-01 12-05 12-03 12-07 12-05 07-04 12-07 12-04 03-04 03-04 03-04 12-01 12-06 10-15 03-18 12-05 12-03 12-07 12-05 12-02 12-07 08-07 12-02 03-15 12-04 12-02 11-09 12-04 12-02 03-15 04-04 04-07 12-06 04-02 05-19 04-11 12-03 12-07 12-05 04-15 12-07 03-09".split(),1)}
+MODERN_DELAYED_OPENINGS = {"1971-01-21","1975-01-14","1979-01-15"}
 def historical_opening(t):
     s=t["start"]
     year=int(s[:4])
@@ -20,7 +21,7 @@ def normalize(records):
     for m in records:
         for t in m["terms"]:
             s=datetime.date.fromisoformat(t["start"])
-            if ((s.year>=1935 and s.year%2 and s.month==1 and 3<s.day<=10) or s.isoformat()=="1971-01-21" or historical_opening(t)) and not t.get("how"):
+            if ((s.year>=1935 and s.year%2 and s.month==1 and 3<s.day<=10) or s.isoformat() in MODERN_DELAYED_OPENINGS or historical_opening(t)) and not t.get("how"):
                 counts[(t["type"],t["start"])]+=1
     for m in records:
         for t in m["terms"]:
@@ -132,7 +133,7 @@ def start(c):
     return datetime.date(1789+2*(c-1),3,4) if c<74 else datetime.date(1935+2*(c-74),1,3)
 rows=[]
 for c in range(1,120):
-    days=[start(c),start(c)+datetime.timedelta(days=120),start(c)+datetime.timedelta(days=365),datetime.date.fromisoformat(HOUSE_OPENINGS[c]) if c in HOUSE_OPENINGS else start(c)+datetime.timedelta(days=14)]
+    days=[start(c),start(c)+datetime.timedelta(days=120),start(c)+datetime.timedelta(days=365),datetime.date.fromisoformat(HOUSE_OPENINGS[c]) if c in HOUSE_OPENINGS else datetime.date.fromisoformat({92:"1971-01-21",94:"1975-01-14",96:"1979-01-15"}[c]) if c in (92,94,96) else start(c)+datetime.timedelta(days=14)]
     row={"congress":c}
     for i,d in enumerate(days):
         counts=collections.Counter(t["type"] for t in members.values() if t.get("legal_start",t["start"])<=d.isoformat()<t["end"])
