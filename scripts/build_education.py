@@ -469,6 +469,7 @@ def current_directory(expected):
     cohort={id:m for id,m in expected.items() if any(t["start"]<"2027-01-03" and t["end"]>"2025-01-03" for t in m["terms"])}
     result={}
     military_fields={}
+    profession_fields={}
     report={"source":CDIR,"compilation_cutoff":"2025-10-01","cohort":len(cohort),"matched":[],"unmatched":[]}
     try:
         req=urllib.request.Request(CDIR,headers={"User-Agent":"CongressAtlas/1.0"})
@@ -476,7 +477,7 @@ def current_directory(expected):
     except Exception as exc:
         print("Directory unavailable:",exc,flush=True)
         report["unmatched"]=list(cohort)
-        return result,report,military_fields
+        return result,report,military_fields,profession_fields
     # Biographies begin with uppercase name and party and end at a blank line.
     # Congressional Directory uses uppercase full-name headings, followed by
     # a multiline paragraph. Read until the first blank line, not across it.
@@ -511,6 +512,8 @@ def current_directory(expected):
             continue
         id=hits[0]
         report["directory_identity_matches"]+=1
+        professional=re.search(r"\bprofessional history:\s*(.*?)(?=;\s*(?:military service|education|election history|family|religion|awards|organizations|public service|political history)\s*:|$)",block,re.I)
+        if professional:profession_fields[id]=professional[1]
         service=re.search(r"\bmilitary service:\s*(.*?)(?=;\s*[a-z][a-z /-]+:\s|$)",block,re.I)
         if service:military_fields[id]="; ".join("military service: "+p.strip() for p in service[1].split(";") if p.strip())
         edu=re.search(r"\beducation:\s*(.*?)(?=;\s*(?:professional history|military service|election history|family|religion|awards|public service|organizations|married|political history)\s*:|$)",block,re.I)
@@ -522,7 +525,7 @@ def current_directory(expected):
     report["matched"]=sorted(result)
     report["unmatched"]=sorted(set(cohort)-set(result))
     print("119th directory matches",len(result),"of",len(cohort),flush=True)
-    return result,report,military_fields
+    return result,report,military_fields,profession_fields
 def directory_rows(text):
     # Parse only the education field. Degree-less institution mentions remain
     # attendance, rather than inventing a degree or graduation.
@@ -606,10 +609,12 @@ def main():
     for filename in ("legislators-historical.json","legislators-current.json"):
         for m in json.loads((ROOT/"data"/filename).read_text()):
             expected[m["id"]["bioguide"]]=m
-    directory,coverage,military_fields=current_directory(expected)
+    directory,coverage,military_fields,profession_fields=current_directory(expected)
     bios=refresh_missing(bios,expected)
     from build_military import build_military
     build_military(bios,expected,OUT,military_fields)
+    from build_professions import build_professions
+    build_professions(bios,expected,OUT,profession_fields)
     statuses={}
     cohort=coverage["matched"]+coverage["unmatched"]
     unresolved=[id for id in cohort if education_status(bios.get(id,""),supplement(id,merge_rows(parse(bios.get(id,"")),directory_rows(directory.get(id,"")))))["status"] not in ("college_documented","no_college_documented")]
