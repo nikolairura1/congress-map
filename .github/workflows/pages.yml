@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      refresh_biographies:
+        description: Refresh external biography and optional enrichment sources
+        type: boolean
+        default: false
 permissions:
   contents: read
   pages: write
@@ -74,13 +79,40 @@ jobs:
           (root/"senate-geometry-audit.json").write_text(json.dumps({"repairs":repairs,"unresolved":unresolved},indent=2))
           print("Senate outline repairs",len(repairs),"unresolved",len(unresolved))
           PY
+      - name: Restore raw biography archive
+        id: raw-bios
+        uses: actions/cache/restore@v4
+        with:
+          path: source-cache
+          key: biography-snapshot-v1-${{ github.run_id }}
+          restore-keys: |
+            biography-snapshot-v1-
+      - name: Acquire biography snapshot only if needed
+        env:
+          REFRESH_BIOGRAPHIES: ${{ inputs.refresh_biographies == true }}
+        run: python -u scripts/build_education.py --acquire-only
+      - name: Save acquired archive immediately
+        if: steps.raw-bios.outputs.cache-matched-key == '' || inputs.refresh_biographies == true
+        uses: actions/cache/save@v4
+        with:
+          path: source-cache
+          key: biography-snapshot-v1-${{ github.run_id }}
       - name: Restore education cache
+        id: education-cache
         uses: actions/cache@v4
         with:
           path: data/education
-          key: education-${{ hashFiles('scripts/build_education.py', 'scripts/build_military.py', 'scripts/build_professions.py', 'data/legislators-*.json') }}
-      - name: Build education and military indexes
+          key: education-${{ hashFiles('scripts/build_education.py', 'scripts/build_military.py', 'scripts/build_professions.py', 'data/legislators-*.json', 'data/biography-overrides.json', 'source-cache/biographies.json.gz') }}
+          restore-keys: |
+            education-
+      - name: Build education and military indexes locally
+        env:
+          REFRESH_BIOGRAPHIES: "false"
         run: |
+          if [ "${{ steps.education-cache.outputs.cache-hit }}" != "true" ]; then
+            python -u scripts/build_education.py
+            exit
+          fi
           for f in members institutions conferences statuses law_groups 119th-coverage military-members military-statuses military-institutions military-audit profession-members profession-audit; do
             if ! test -s "data/education/$f.json"; then
               python -u scripts/build_education.py

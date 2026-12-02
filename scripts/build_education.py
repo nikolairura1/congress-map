@@ -593,24 +593,66 @@ def structured_fallback(ids):
             result.setdefault(id,[]).append(e)
     return result
 
-def main():
+RAW=ROOT/"source-cache"
+def write_snapshot(path,data):
+    import gzip,os
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_name(path.name+".tmp")
+    with gzip.open(tmp,"wt",encoding="utf-8") as f:json.dump(data,f,ensure_ascii=False,separators=(",",":"))
+    os.replace(tmp,path)
+def read_snapshot(path):
+    import gzip
+    with gzip.open(path,"rt",encoding="utf-8") as f:return json.load(f)
+def acquire_sources(expected,refresh=False):
+    path=RAW/"biographies.json.gz"
+    if path.exists() and not refresh:
+        data=read_snapshot(path)
+        if len(data.get("bios",{}))<10000:raise RuntimeError("Incomplete cached biography archive")
+        print("Using local biography archive:",len(data["bios"]),"biographies",flush=True)
+        return data
+    previous=read_snapshot(path) if path.exists() else {}
+    print("Acquiring biography source snapshot",flush=True)
     req=urllib.request.Request(URL,headers={"User-Agent":"CongressAtlas/1.0"})
-    with urllib.request.urlopen(req,timeout=90) as r: blob=r.read()
+    with urllib.request.urlopen(req,timeout=90) as r:blob=r.read()
     z=zipfile.ZipFile(io.BytesIO(blob))
     candidates=[n for n in z.namelist() if n.lower().endswith(".csv") and "directory" in n.lower()]
-    if not candidates: raise RuntimeError("Biography CSV not found: "+str(z.namelist()))
+    if not candidates:raise RuntimeError("Biography CSV not found: "+str(z.namelist()))
+    bios=dict(previous.get("bios",{}))
+    for row in csv.DictReader(io.TextIOWrapper(z.open(candidates[0]),encoding="utf-8-sig")):
+        if row.get("usCongressBioId") and row.get("profileText"):bios[row["usCongressBioId"]]=row["profileText"]
+    directory,coverage,military_fields,profession_fields=current_directory(expected)
+    if not directory and previous:
+        directory=previous["directory"];coverage=previous["coverage"];military_fields=previous["military_fields"];profession_fields=previous["profession_fields"]
+    bios=refresh_missing(bios,expected)
+    if len(bios)<10000:raise RuntimeError("Incomplete acquired biography archive")
+    data={"bios":bios,"directory":directory,"coverage":coverage,"military_fields":military_fields,"profession_fields":profession_fields,"sources":[URL,CDIR]}
+    write_snapshot(path,data)
+    print("Saved biography archive:",len(bios),"biographies",flush=True)
+    return data
+
+def main():
+    import os,sys
     records={}
     count=Counter()
     institutions={}
-    bios={}
-    for row in csv.DictReader(io.TextIOWrapper(z.open(candidates[0]),encoding="utf-8-sig")):
-        if row.get("usCongressBioId"):bios[row["usCongressBioId"]]=row.get("profileText") or ""
     expected={}
     for filename in ("legislators-historical.json","legislators-current.json"):
         for m in json.loads((ROOT/"data"/filename).read_text()):
             expected[m["id"]["bioguide"]]=m
-    directory,coverage,military_fields,profession_fields=current_directory(expected)
-    bios=refresh_missing(bios,expected)
+    refresh=os.environ.get("REFRESH_BIOGRAPHIES")=="true"
+    raw=acquire_sources(expected,refresh)
+    if "--acquire-only" in sys.argv:return
+    bios=raw["bios"]
+    override=ROOT/"data"/"biography-overrides.json"
+    if override.exists():
+        for id,bio in json.loads(override.read_text()).items():
+            if isinstance(bio,str):bios[id]=bio
+    directory,coverage,military_fields,profession_fields=(raw[k] for k in ("directory","coverage","military_fields","profession_fields"))
+    current={id for id,m in expected.items() if any(t["start"]<"2027-01-03" and t["end"]>"2025-01-03" for t in m["terms"])}
+    coverage=dict(coverage)
+    coverage["cohort"]=len(current)
+    coverage["matched"]=sorted(current.intersection(directory))
+    coverage["unmatched"]=sorted(current.difference(directory))
     from build_military import build_military
     build_military(bios,expected,OUT,military_fields)
     from build_professions import build_professions
@@ -618,7 +660,11 @@ def main():
     cohort=coverage["matched"]+coverage["unmatched"]
     unresolved=[id for id in cohort if education_status(bios.get(id,""),supplement(id,merge_rows(parse(bios.get(id,"")),directory_rows(directory.get(id,"")))))["status"] not in ("college_documented","no_college_documented")]
     print("Looking up structured education leads:",len(unresolved),flush=True)
-    secondary=structured_fallback(unresolved)
+    secondary_path=RAW/"secondary-education.json.gz"
+    secondary=read_snapshot(secondary_path) if secondary_path.exists() else {}
+    if refresh:
+        secondary.update(structured_fallback(unresolved))
+        write_snapshot(secondary_path,secondary)
     for n,id in enumerate(expected,1):
         if n%1000==0:print("Education extraction",n,"/",len(expected),flush=True)
         bio=bios.get(id,"")
@@ -677,7 +723,7 @@ def main():
     print("Core records ready; saving before optional insignia enrichment",flush=True)
     for name,obj in [("members",records),("statuses",statuses),("institutions",institutions),("conferences",CONFERENCES),("law_groups",{"T14":T14})]:
         (OUT/f"{name}.json").write_text(json.dumps(obj,ensure_ascii=False,separators=(",",":")))
-    add_logos(institutions)
+    if refresh:add_logos(institutions)
     from urllib.parse import quote
     for key,filename in {"columbia university":"ColumbiaSeal.png","university of virginia":"University of Virginia seal.svg","university of arkansas":"University of Arkansas seal.svg","university of mississippi":"University of Mississippi Full Logo.svg"}.items():
         if key in institutions:
