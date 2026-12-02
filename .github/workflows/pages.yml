@@ -88,10 +88,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/education
-          key: education-${{ hashFiles('scripts/build_education.py', 'scripts/build_military.py', 'data/legislators-*.json') }}
+          key: education-${{ hashFiles('scripts/build_education.py', 'scripts/build_military.py', 'scripts/build_professions.py', 'data/legislators-*.json') }}
       - name: Build education and military indexes
         run: |
-          for f in members institutions conferences statuses law_groups 119th-coverage military-members military-statuses military-institutions military-audit; do
+          for f in members institutions conferences statuses law_groups 119th-coverage military-members military-statuses military-institutions military-audit profession-members profession-audit; do
             if ! test -s "data/education/$f.json"; then
               python -u scripts/build_education.py
               break
@@ -108,6 +108,11 @@ jobs:
           assert set(education)==set(military), "Member indexes disagree"
           assert sum(bool(v) for v in education.values())>=1000, "Education extraction collapsed"
           assert sum(bool(v) for v in military.values())>=100, "Military extraction collapsed"
+          professions=load("profession-members")
+          assert set(professions)==set(education), "Professional index incomplete"
+          for kind,minimum in (("Lawyers",100),("Physicians",10)):
+              assert sum(any(r["profession"]==kind for r in rows) for rows in professions.values())>minimum, "Professional extraction collapsed: "+kind
+          assert load("profession-audit")
           assert set(load("statuses"))==set(education)
           assert set(load("military-statuses"))==set(military)
           for name in ("institutions","conferences","law_groups","military-institutions","119th-coverage","military-audit"):
