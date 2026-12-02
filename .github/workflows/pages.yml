@@ -97,12 +97,20 @@ jobs:
         with:
           path: source-cache
           key: biography-snapshot-v1-${{ github.run_id }}
+      - name: Restore demographic roster cache
+        id: demographic-cache
+        uses: actions/cache@v4
+        with:
+          path: source-cache/demographic-rosters.json
+          key: demographic-rosters-v1-${{ steps.raw-bios.outputs.cache-matched-key || github.run_id }}
+          restore-keys: |
+            demographic-rosters-v1-
       - name: Restore education cache
         id: education-cache
         uses: actions/cache@v4
         with:
           path: data/education
-          key: education-${{ hashFiles('scripts/build_education.py', 'scripts/build_military.py', 'scripts/build_professions.py', 'data/legislators-*.json', 'data/biography-overrides.json', 'source-cache/biographies.json.gz') }}
+          key: education-${{ hashFiles('scripts/build_education.py', 'scripts/build_military.py', 'scripts/build_professions.py', 'scripts/build_people.py', 'data/legislators-*.json', 'data/biography-overrides.json', 'source-cache/biographies.json.gz') }}
           restore-keys: |
             education-
       - name: Build education and military indexes locally
@@ -113,7 +121,7 @@ jobs:
             python -u scripts/build_education.py
             exit
           fi
-          for f in members institutions conferences statuses law_groups 119th-coverage military-members military-statuses military-institutions military-audit profession-members profession-audit; do
+          for f in members institutions conferences statuses law_groups 119th-coverage military-members military-statuses military-institutions military-audit profession-members profession-audit people-members people-audit; do
             if ! test -s "data/education/$f.json"; then
               python -u scripts/build_education.py
               break
@@ -135,6 +143,8 @@ jobs:
           for kind,minimum in (("Lawyers",100),("Physicians",10)):
               assert sum(any(r["profession"]==kind for r in rows) for rows in professions.values())>minimum, "Professional extraction collapsed: "+kind
           assert load("profession-audit")
+          assert set(load("people-members"))==set(education), "Personal background index incomplete"
+          assert load("people-audit")["birthplace_classified"]>1000, "Birthplace extraction collapsed"
           assert set(load("statuses"))==set(education)
           assert set(load("military-statuses"))==set(military)
           for name in ("institutions","conferences","law_groups","military-institutions","119th-coverage","military-audit"):

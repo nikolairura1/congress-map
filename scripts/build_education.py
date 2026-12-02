@@ -653,6 +653,8 @@ def main():
     coverage["cohort"]=len(current)
     coverage["matched"]=sorted(current.intersection(directory))
     coverage["unmatched"]=sorted(current.difference(directory))
+    from build_people import build_people
+    build_people(bios,expected,OUT,RAW,refresh)
     from build_military import build_military
     build_military(bios,expected,OUT,military_fields)
     from build_professions import build_professions
