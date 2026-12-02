@@ -8,28 +8,38 @@ PATTERNS={
 }
 RELATIVE=re.compile(r"\b(?:father|mother|husband|wife|son|daughter|brother|sister|grandfather|grandmother)\b.{0,35}\b(?:was|is|worked as|served as|became)\b",re.I)
 EXCLUDE=re.compile(r"\b(?:aspiring|wanted to become|studied to become|never practiced|never practised|did not practice|did not practise|assistant to|secretary to|law clerk to|legal assistant to)\b",re.I)
+# Additional common forms in the Congressional Biographical Directory.
+LEGAL_EXTRA=re.compile(r"\b(?:admitted to (?:practice before |practice in |practice law in |the practice of law in )?(?:the )?(?:[a-z.]+\s+){0,5}bar\b|(?:began|commenced|resumed|continued|entered upon|engaged in) (?:the )?practice\b|practiced as (?:an? )?(?:attorney|lawyer)|private (?:law|legal) practice|(?:lawyer|attorney|counsel) (?:in|at|for|with|of) (?!the (?:house|senate) committee)[^;]+|(?:general|legal|corporate|special|assistant|deputy) counsel\b|(?:law|legal) practitioner\b|member of (?:the )?(?:[a-z.]+\s+){0,4}bar\b|law firm partner)\b",re.I)
+MED_EXTRA=re.compile(r"\b(?:practiced as (?:a )?physician|medical practitioner|practiced (?:as a doctor|surgery)|licensed to practice medicine|physician (?:in|at|for|with) |medical practice in |residency in (?:surgery|medicine|pediatrics|psychiatry|radiology|anesthesiology|neurology|obstetrics))",re.I)
+LAW_TRAINING=re.compile(r"\b(?:studied law|read law|law school|law degree|juris doctor|J\.?\s*D\.?|LL\.?\s*B\.?)\b",re.I)
+MED_TRAINING=re.compile(r"\b(?:studied medicine|medical school|medical college|doctor of medicine|M\.?\s*D\.?)\b",re.I)
+ELECTION=re.compile(r"\b(?:elected|appointed|chosen) (?:as (?:an? )?[a-z-]+ )?(?:to|a member of) (?:the )?(?:(?:[a-z]+[- ]?){0,12}(?:Congress(?:es)?|United States Senate|U\.?S\.? Senate|United States House of Representatives))\b",re.I)
+POST=re.compile(r"\b(?:after (?:his |her |their )?(?:congressional service|leaving congress|retirement from congress)|following (?:his |her |their )?(?:congressional service|retirement)|subsequently|thereafter)\b",re.I)
 def parse_professions(bio,source,first_term=None):
     out=[]
-    for clause in re.split(r";|\n",bio or ""):
-        clause=" ".join(clause.split())
+    chunks=[" ".join(x.split()) for x in re.split(r";|\n",bio or "")]
+    election_idx=next((i for i,x in enumerate(chunks) if ELECTION.search(x)),None)
+    for i,clause in enumerate(chunks):
         if not clause or RELATIVE.search(clause) or EXCLUDE.search(clause):continue
         for kind,pattern in PATTERNS.items():
             match=pattern.search(clause)
+            if not match:
+                match=(LEGAL_EXTRA if kind=="Lawyers" else MED_EXTRA).search(clause)
             if not match:continue
-            # Ignore non-physician doctorates, dentists and veterinary careers.
+            if kind=="Lawyers" and re.search(r"\b(?:began|commenced|resumed|continued|engaged in) (?:the )?practice\b",match[0],re.I) and not LAW_TRAINING.search(" ".join(chunks[max(0,i-4):i+1])) and not re.search(r"\blaw\b",clause,re.I):continue
             if kind=="Physicians" and re.search(r"\b(?:veterinary|veterinarian|dental|dentist|oral surgeon|podiatr(?:ist|y)|chiropract(?:or|ic))\b",clause,re.I):continue
-            # A year immediately following an occupation or admission event is usable;
-            # do not use birth years or arbitrary years elsewhere in the biography.
             tail=clause[match.end():match.end()+100]
             year=re.match(r"[\s,]*(?:in\s+|from\s+)?((?:17|18|19|20)\d{2})\b",tail,re.I)
-            if not year:
-                year=re.search(r"\bin ((?:17|18|19|20)\d{2})\b",tail,re.I)
+            if not year:year=re.search(r"\bin ((?:17|18|19|20)\d{2})\b",tail,re.I)
             row={"profession":kind,"evidence":clause,"source":source}
             if year:row["year"]=int(year[1])
-            # Biographical Directory is chronological in general, but not invariably.
-            # Only mark a pre-Congress date when the evidence itself establishes it.
-            if not year and re.search(r"\b(?:prior to|before) (?:his |her |their )?(?:election|entering congress|congressional service)\b",clause,re.I) and first_term:
-                row["documented_by"]=first_term
+            if not year and first_term and not POST.search(clause):
+                if re.search(r"\b(?:prior to|before) (?:his |her |their )?(?:election|entering congress|congressional service)\b",clause,re.I):
+                    row["documented_by"]=first_term
+                    row["date_basis"]="Explicitly before congressional service"
+                elif election_idx is not None and i<election_idx and not re.search(r"\b(?:after|following) (?:his |her |their )?(?:election|service|retirement)\b",clause,re.I):
+                    row["documented_by"]=first_term
+                    row["date_basis"]="Career listed before first congressional election in chronological biography"
             if row not in out:out.append(row)
     return out
 
@@ -74,6 +84,8 @@ def build_professions(bios,expected,out,directory):
         items+=parse_professions(directory.get(id,""),"https://www.govinfo.gov/content/pkg/CDIR-2026-02-20/text/CDIR-2026-02-20.txt",first)
         items+=parse_government(bios.get(id,""),"https://bioguide.congress.gov/search/bio/"+id)
         items+=parse_government(directory.get(id,""),"https://www.govinfo.gov/content/pkg/CDIR-2026-02-20/text/CDIR-2026-02-20.txt")
+        if id=="F000460":
+            items+=parse_professions("J.D., St. Mary's University School of Law, San Antonio, Tex., 1989; lawyer, private practice; business owner; radio commentator; elected as a Republican to the One Hundred Twelfth and to the three succeeding Congresses","https://history.house.gov/People/Detail/13565",first)
         rows[id]=items
         for p in {r["profession"] for r in items}:counts[p]+=1
     assert parse_professions("studied law; was admitted to the bar in 1836 and commenced practice","test")[0]["profession"]=="Lawyers"
@@ -86,6 +98,9 @@ def build_professions(bios,expected,out,directory):
     assert not parse_government("unsuccessful candidate for governor of Texas; member of the United States Senate; served in the United States Army","test")
     for kind,minimum in (("State legislature",100),("State executive",20),("Federal executive",20)):
         assert counts[kind]>minimum,(kind,counts)
+    assert parse_professions("J.D., St. Mary's University School of Law, 1989; lawyer, private practice; elected as a Republican to the One Hundred Twelfth Congress","test","2011-01-03")[0]["documented_by"]=="2011-01-03"
+    assert not any("documented_by" in x for x in parse_professions("elected to the United States Senate; resumed the practice of law","test","1990-01-01"))
+    if "F000460" in expected:assert any(x["profession"]=="Lawyers" and x.get("documented_by") for x in rows["F000460"]),rows["F000460"]
     assert counts["Lawyers"]>100 and counts["Physicians"]>10,counts
     (out/"profession-members.json").write_text(json.dumps(rows,ensure_ascii=False,separators=(",",":")))
     (out/"profession-audit.json").write_text(json.dumps({"counts":dict(counts),"members":len(rows),"method":"Explicit occupation or civilian officeholding evidence; degrees, candidacy and military service alone excluded."},indent=2))
