@@ -76,7 +76,27 @@ def parse_government(bio,source):
                 if row not in out:out.append(row)
     return out
 
-def build_professions(bios,expected,out,directory):
+
+def degree_professions(education,first):
+    out=[]
+    for e in education:
+        if e.get("verification")=="unverified_secondary" or e.get("relation") not in ("degree","graduated"):continue
+        degree=re.sub(r"[^a-z]","",e.get("degree","").lower())
+        kind="Lawyers" if degree in ("jd","llb","bl","jurisdoctor","bacheloroflaws") or e.get("level")=="law" and e.get("relation")=="graduated" else "Physicians" if degree in ("md","do","mbbs","doctorofmedicine","doctorofosteopathicmedicine") or e.get("level")=="medicine" and e.get("relation")=="graduated" else None
+        if not kind:continue
+        row={"profession":kind,"qualification":"degree","source":e.get("source") or "https://bioguide.congress.gov/","evidence":"Professional education completed: "+e.get("school",e.get("institution",""))+" "+e.get("degree","")}
+        if e.get("year"):row["year"]=int(e["year"])
+        elif first:row.update(documented_by=first,date_basis="Undated completed professional education presumed before first congressional term")
+        out.append(row)
+    return out
+
+# Official House biographies explicitly establish both graduation and private practice.
+CONFIRMED_LAWYERS={
+ "C001051":(1969,"https://history.house.gov/People/Detail/11770"),
+ "G000581":(1996,"https://history.house.gov/People/Detail/15032440611"),
+}
+
+def build_professions(bios,expected,out,directory,education):
     rows={}; counts=Counter()
     for id,m in expected.items():
         first=min((t.get("legal_start") or t["start"] for t in m.get("terms",[])),default=None)
@@ -86,6 +106,15 @@ def build_professions(bios,expected,out,directory):
         items+=parse_government(directory.get(id,""),"https://www.govinfo.gov/content/pkg/CDIR-2026-02-20/text/CDIR-2026-02-20.txt")
         if id=="F000460":
             items+=parse_professions("J.D., St. Mary's University School of Law, San Antonio, Tex., 1989; lawyer, private practice; business owner; radio commentator; elected as a Republican to the One Hundred Twelfth and to the three succeeding Congresses","https://history.house.gov/People/Detail/13565",first)
+        items+=degree_professions(education.get(id,[]),first)
+        if id in CONFIRMED_LAWYERS:
+            year,source=CONFIRMED_LAWYERS[id]
+            items.append({"profession":"Lawyers","year":year,"qualification":"degree","source":source,"evidence":"Official House biography documents J.D. and subsequent private legal practice before Congress."})
+        # A career with no date is presumed pre-Congress only when the biography
+        # does not explicitly place it after the member's congressional service.
+        for row in items:
+            if row["profession"] in ("Lawyers","Physicians") and not row.get("year") and not row.get("documented_by") and first and not POST.search(row.get("evidence","")):
+                row.update(documented_by=first,date_basis="Undated professional career presumed before first congressional term")
         rows[id]=items
         for p in {r["profession"] for r in items}:counts[p]+=1
     assert parse_professions("studied law; was admitted to the bar in 1836 and commenced practice","test")[0]["profession"]=="Lawyers"
@@ -101,7 +130,11 @@ def build_professions(bios,expected,out,directory):
     assert parse_professions("J.D., St. Mary's University School of Law, 1989; lawyer, private practice; elected as a Republican to the One Hundred Twelfth Congress","test","2011-01-03")[0]["documented_by"]=="2011-01-03"
     assert not any("documented_by" in x for x in parse_professions("elected to the United States Senate; resumed the practice of law","test","1990-01-01"))
     if "F000460" in expected:assert any(x["profession"]=="Lawyers" and x.get("documented_by") for x in rows["F000460"]),rows["F000460"]
+    for id,(year,source) in CONFIRMED_LAWYERS.items():
+        if id in expected:assert any(x["profession"]=="Lawyers" and x.get("year",9999)<=year for x in rows[id]),rows[id]
+    assert degree_professions([{"degree":"J.D.","relation":"degree","year":1996}],"2017-01-03")[0]["year"]==1996
+    assert not degree_professions([{"level":"law","relation":"attendance"},{"degree":"J.D.","relation":"honorary"}],"2017-01-03")
     assert counts["Lawyers"]>100 and counts["Physicians"]>10,counts
     (out/"profession-members.json").write_text(json.dumps(rows,ensure_ascii=False,separators=(",",":")))
-    (out/"profession-audit.json").write_text(json.dumps({"counts":dict(counts),"members":len(rows),"method":"Explicit occupation or civilian officeholding evidence; degrees, candidacy and military service alone excluded."},indent=2))
+    (out/"profession-audit.json").write_text(json.dumps({"counts":dict(counts),"members":len(rows),"method":"Explicit occupation, completed qualifying professional degrees or civilian officeholding; candidacy and military service alone excluded. Undated professional backgrounds presumed before first term."},indent=2))
     print("Professional affiliations:",dict(counts),flush=True)
