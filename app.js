@@ -233,7 +233,7 @@ function searchEntries(){
  const matches=terms=>terms.some(t=>searchNorm(t).includes(q));
  const allZodiac=matches(["Zodiac signs","Astrology","Star signs"]);
  for(const [name,symbol] of zodiacSigns)if(allZodiac||matches([name]))entries.push({zodiac:name,label:name+" — zodiac",symbol,depth:0});
- if(peopleLoaded){
+ {
    const allBirth=matches(["Birthplace","Birth state","Nativity","Born"]);
    for(const [birthplace,label,aliases] of [["in","Born in state represented",["in state","native born","home state"]],["out","Born outside state represented",["out of state","non native","born elsewhere"]],["foreign","Born abroad",["foreign born","outside United States"]],["unknown","Birthplace unknown",["unknown birthplace"]]])if(allBirth||matches([label,...aliases]))entries.push({birthplace,label,symbol:"⌖",depth:0});
    const allDemo=matches(["Demographics","Ethnicity","Race","Ethnic background"]);
@@ -315,6 +315,7 @@ function searchEntries(){
  return entries;
 }
 function selectEntry(entry){
+ if((entry.birthplace||entry.demographic)&&!peopleLoaded){$("school-count").textContent="Background data is still loading or unavailable. Try again shortly.";return;}
  selectedEntry=entry;selectedSchool=entry.label;$("school-input").value=entry.label;
  $("school-results").hidden=true;draw();
 }
@@ -328,18 +329,19 @@ function updateSchoolList(){
    const text=document.createElement("span");text.textContent=entry.depth&&entry.subdivision?entry.subdivision:entry.label;btn.append(text);
    btn.onclick=()=>selectEntry(entry);el.append(btn);
  }
- if(!rows.length){const msg=document.createElement("div");msg.className="school-no-result";msg.textContent="No matching institution.";el.append(msg);}
+ if(!rows.length){const msg=document.createElement("div");msg.className="school-no-result";msg.textContent="No matching background or institution.";el.append(msg);}
 }
+document.querySelectorAll("[data-background-search]").forEach(btn=>btn.addEventListener("click",()=>{$("school-input").value=btn.dataset.backgroundSearch;$("school-input").focus();updateSchoolList();}));
 $("school-input").oninput=updateSchoolList;
 $("school-input").onfocus=updateSchoolList;
 $("school-input").onkeydown=e=>{if(e.key==="Escape")$("school-results").hidden=true;if(e.key==="Enter"){e.preventDefault();const rows=searchEntries();if(rows.length)selectEntry(rows[0]);}};
 $("school-clear").onclick=()=>{selectedEntry=null;selectedSchool="";$("school-input").value="";$("school-count").textContent="";$("school-results").hidden=true;draw();};
 document.addEventListener("click",e=>{if(!e.target.closest(".school-tracker"))$("school-results").hidden=true;});
 Promise.all([json("data/education/members.json"),json("data/education/institutions.json"),json("data/education/conferences.json"),json("data/education/statuses.json"),json("data/education/law_groups.json")]).then(([a,b,c,s,l])=>{education=a;institutions=b;conferences=c;educationStatuses=s;lawGroups=l; $("school-count").textContent="Search institutions, professions, service or demographics";}).catch(()=>{$("school-count").textContent="Education data not available in this deployment.";});
-json("data/education/people-members.json").then(data=>{people=data;peopleLoaded=true;if(selectedEntry?.birthplace||selectedEntry?.demographic)draw();}).catch(e=>console.warn("Personal background unavailable",e));
+json("data/education/people-members.json?v=backgrounds-2").then(data=>{people=data;peopleLoaded=true;if(!$("school-results").hidden)updateSchoolList();if(selectedEntry?.birthplace||selectedEntry?.demographic)draw();}).catch(e=>console.warn("Personal background unavailable",e));
 json("data/education/profession-members.json").then(data=>{professions=data;professionsLoaded=true;if(selectedEntry?.profession)draw();}).catch(e=>console.warn("Professional backgrounds unavailable",e));
 Promise.all([json("data/education/military-members.json"),json("data/education/military-statuses.json"),json("data/education/military-institutions.json")]).then(([m,s,i])=>{military=m;militaryStatuses=s;militaryIndex=i;if(selectedEntry?.military)draw();}).catch(()=>{});
-$("school-input").placeholder="Search institutions, military branches or wars";
+$("school-input").placeholder="Search institutions, professions, zodiac, ethnicity or birthplace";
 function card(item){const {m,t,p:rawParty}=item;const p=canonicalParty(rawParty,$("date").value);const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");const badge=document.createElement("span");const portrait=partyPortrait(p);const logo=suppliedPartyImage(p)||atlasPartyImage(p);if(portrait){const icon=portrait.image.cloneNode();icon.alt="";icon.style.cssText="width:26px;height:26px;object-fit:cover;border-radius:50%";badge.append(icon);if(portrait.cross){const cross=document.createElement("span");cross.textContent="×";cross.style.cssText="position:absolute;inset:0;color:#b33e38;font:bold 32px Georgia;line-height:24px;text-align:center";badge.append(cross);}icon.onerror=()=>{badge.replaceChildren();badge.style.background=colors[p]||"#988767";};}else if(atlasPartySVG(p)){badge.innerHTML=atlasPartySVG(p);badge.firstElementChild.style.cssText="width:24px;height:24px";}else if(logo){const icon=logo.cloneNode();icon.alt="";icon.style.cssText="width:26px;height:26px;object-fit:contain";badge.append(icon);}else if(partyAnimals[p])badge.innerHTML=animalSVG(p);else badge.textContent="";badge.title=(p===rawParty?p:rawParty+" — "+p)+(portrait?" — custom atlas portrait; source: "+portrait.source:suppliedPartyImage(p)?" — supplied historical emblem":logo?" — custom atlas identifier":"");badge.setAttribute("aria-hidden","true");badge.style.cssText=(portrait||logo||partyAnimals[p])?"display:inline-flex;position:relative;vertical-align:middle;margin-right:6px;width:24px;height:24px":"display:inline-block;width:10px;height:10px;margin-right:6px;background:"+(colors[p]||"#988767");p1.append(badge,document.createTextNode([p==="Historical Republican"?rawParty:p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ")));info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);if(t.reference_source){const src=document.createElement("a");src.href=t.reference_source;src.textContent="Official Senate historical service record";src.target="_blank";src.rel="noopener";info.append(src);}renderPeople(info,m,t);renderEducation(info,id,$("date").value);renderProfessions(info,id,$("date").value);renderMilitary(info,id,$("date").value);div.append(info);return div;}
 // House Radio-Television Gallery, updated 2026-11-30; sworn-in dates are
 // documented endpoints, not independently determined legal term dates.
