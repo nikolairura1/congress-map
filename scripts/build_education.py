@@ -614,7 +614,6 @@ def main():
     from build_military import build_military
     build_military(bios,expected,OUT,military_fields)
     from build_professions import build_professions
-    build_professions(bios,expected,OUT,profession_fields)
     statuses={}
     cohort=coverage["matched"]+coverage["unmatched"]
     unresolved=[id for id in cohort if education_status(bios.get(id,""),supplement(id,merge_rows(parse(bios.get(id,"")),directory_rows(directory.get(id,"")))))["status"] not in ("college_documented","no_college_documented")]
@@ -638,6 +637,7 @@ def main():
             i["aliases"].add(e["school"]);i["count"]+=1
             i.setdefault("levels",set()).add(e["level"])
             if e["subdivision"]:i.setdefault("subdivisions",set()).add(e["subdivision"])
+    build_professions(bios,expected,OUT,profession_fields,records)
     if len(records)<10000: raise RuntimeError(f"Incomplete biography source: {len(records)}")
     for i in institutions.values():
         i["aliases"]=sorted(i["aliases"])
