@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Republic — Texas prototype</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#202824;color:#e8dfc7;font:16px Georgia,serif}header{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:16px;background:#353b32;border-bottom:2px solid #8c805c}h1,h2,h3{margin:0 0 12px}header h1{margin:0;margin-right:auto}button,select{font:inherit;color:inherit;background:#41483b;border:1px solid #8c805c;padding:8px;cursor:pointer}button:hover{background:#5c6350}button:disabled{opacity:.45;cursor:default}main{display:grid;grid-template-columns:240px 1fr 300px;gap:12px;padding:12px}section,aside{background:#30382f;border:1px solid #706b52;padding:16px}p{line-height:1.5}small{color:#c7bfa8}.line{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #555b4c}.good{color:#b7d4a0}.bad{color:#e5ab9a}#log{max-height:230px;overflow:auto}#log p{font-size:14px;border-bottom:1px solid #555b4c;padding-bottom:8px}#map{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;max-width:500px;margin:auto}.cell{aspect-ratio:1;background:#829aa0;color:#152323;border:0;font-size:13px}.cell:nth-child(3n){background:#a9a28a}.cell:nth-child(5n){background:#ba8d73}#event{border:1px solid #b5a67b;padding:12px;margin-top:16px}#event button{display:block;width:100%;margin:6px 0;text-align:left}footer{padding:12px;color:#c7bfa8}@media(max-width:850px){main{grid-template-columns:1fr}header h1{width:100%}}
+</style>
+<header><h1>The Republic</h1><strong id="date"></strong><button id="pause">Pause</button><select id="speed" aria-label="Clock speed"><option value="1">Speed 1</option><option value="2">Speed 2</option><option value="3">Speed 3</option><option value="4">Speed 4</option><option value="5">Speed 5</option></select><button id="step">+1 day</button><button id="save">Save</button><button id="load">Load</button></header>
+<main><aside><h2>Character</h2><div id="profile"></div><hr><h3>Political organization</h3><div id="staff"></div><hr><h3>Party</h3><div id="party"></div></aside>
+<section><h2>Texas · 1902</h2><small>DEVELOPMENT FIXTURE — fictional characters and schematic units, not historical records.</small><p>Choose a unit to inspect its population.</p><div id="map"></div><p id="unit"></p><hr><h2>Legislative relationships</h2><label>Contact <select id="contact"></select></label><div id="factors"></div><button id="request">Request committee support</button><div id="event" hidden></div></section>
+<aside><h2>Political ledger</h2><div id="log"></div></aside></main><footer>v0.01 · Local prototype · No network or AI service required.</footer>
+<script>
+'use strict';
+const chars=[
+{id:'p',name:'Thomas Whitfield',education:'University of Texas',profession:'Attorney',years:8,party:'Democratic',office:'Representative-elect'},
+{id:'a',name:'Edward Callahan',education:'None',profession:'Editor',years:15,party:'Democratic',office:'Representative-elect'},
+{id:'b',name:'James Mercer',education:'University of Texas',profession:'Attorney',years:17,party:'Democratic',office:'Representative-elect'},
+{id:'c',name:'Robert Hale',education:'Baylor',profession:'Merchant',years:12,party:'Republican',office:'Representative-elect'}];
+const units=Array.from({length:32},(_,i)=>({id:i+1,pop:400+(i*173)%1200}));
+function initial(){return {version:1,day:0,seed:1902,money:480,opinion:{a:0,b:0,c:0},support:[],task:'Cultivate contacts',taskDays:0,event:false,answered:false,publicStanding:0,log:['The election has concluded. The next legislative session approaches.']}}
+let s=initial(),paused=true,timer;const $=id=>document.getElementById(id);
+function rng(){s.seed=(Math.imul(s.seed,1664525)+1013904223)>>>0;return s.seed/4294967296}
+function date(){return new Date(Date.UTC(1902,10,5+s.day)).toISOString().slice(0,10)}
+function log(x){s.log.unshift(date()+' — '+x);s.log=s.log.slice(0,100)}
+function factors(c){return [['Base reluctance',-30],['Same party',c.party===chars[0].party?15:0],['Shared education',c.education===chars[0].education?10:0],['Shared profession',c.profession===chars[0].profession?5:0],['Legal experience',Math.min(16,chars[0].years*2)],['Personal relationship',s.opinion[c.id]],['Already committed',s.support.includes(c.id)?-100:0]]}
+function score(c){return factors(c).reduce((n,x)=>n+x[1],0)}
+function contact(){return chars.find(c=>c.id===$('contact').value)||chars[1]}
+function render(){ $('date').textContent=date();$('pause').textContent=paused?'Play':'Pause';
+$('profile').innerHTML='<h3>'+chars[0].name+'</h3><p>'+chars[0].office+'<br>'+chars[0].education+'<br>'+chars[0].years+' years legal practice</p><div class="line"><span>Campaign funds</span><b>$'+s.money+'</b></div><div class="line"><span>Public standing</span><b>'+s.publicStanding+'</b></div><div class="line"><span>Supporters</span><b>'+s.support.length+'</b></div>';
+$('party').textContent='Democratic Party · Convention nominations (fixture)';
+$('staff').innerHTML='<p>Personal secretary</p><select id="task"><option>Cultivate contacts</option><option>Raise funds</option><option>Research legislation</option></select><p><small>Assignment progress: '+s.taskDays+'/7 days</small></p>';
+$('task').value=s.task;$('task').onchange=e=>{s.task=e.target.value;s.taskDays=0;render()};
+const c=contact();$('factors').innerHTML=factors(c).map(([n,v])=>'<div class="line"><span>'+n+'</span><b class="'+(v<0?'bad':'good')+'">'+(v>0?'+':'')+v+'</b></div>').join('')+'<p>Acceptance: <b>'+score(c)+'</b></p>';
+$('request').disabled=s.support.includes(c.id);
+$('log').replaceChildren(...s.log.map(x=>{const p=document.createElement('p');p.textContent=x;return p}));
+$('event').hidden=!s.event;if(s.event){$('event').innerHTML='<h3>The railroad question</h3><p>Farmers request stronger freight-rate regulation. Business supporters warn of the costs.</p><small>Adviser: a compromise may protect our relationships, but neither side will be entirely satisfied.</small><button data-choice="0">Support stronger regulation</button><button data-choice="1">Propose a compromise</button><button data-choice="2">Oppose new regulation</button>';$('event').querySelectorAll('button').forEach(b=>b.onclick=()=>resolve(Number(b.dataset.choice)))}
+}
+function tick(){if(s.event)return;s.day++;s.taskDays++;if(s.taskDays>=7){s.taskDays=0;if(s.task==='Raise funds'){s.money+=40;log('Secretary secured $40 in support.')}else if(s.task==='Cultivate contacts'){s.opinion.a+=3;s.opinion.b+=3;log('Secretary improved legislative relationships.')}else{log('Secretary prepared a legislative briefing.')}}if(!s.answered&&s.day>=5){s.event=true;paused=true}render()}
+function resolve(i){s.publicStanding+=[8,3,-5][i];s.opinion.b+=[-8,2,8][i];s.event=false;s.answered=true;log(['Endorsed stronger railroad regulation.','Proposed a railroad compromise.','Opposed new railroad regulation.'][i]);render()}
+for(const c of chars.slice(1)){const o=document.createElement('option');o.value=c.id;o.textContent=c.name+' — '+c.profession;$('contact').append(o)}
+for(const u of units){const b=document.createElement('button');b.className='cell';b.textContent=u.id;b.onclick=()=>{$('unit').textContent='Schematic precinct '+u.id+' · Population '+u.pop.toLocaleString()};$('map').append(b)}
+$('contact').onchange=render;$('pause').onclick=()=>{paused=!paused;render()};$('step').onclick=()=>{paused=true;tick()};$('request').onclick=()=>{const c=contact();if(s.support.includes(c.id))return;const accepted=rng()<1/(1+Math.exp(-score(c)/8));if(accepted)s.support.push(c.id);else s.opinion[c.id]-=4;log(c.name+(accepted?' promised committee support.':' refused committee support.'));render()};
+$('save').onclick=()=>{try{localStorage.setItem('republic-v1',JSON.stringify(s));log('Game saved.')}catch(e){log('Save failed: '+e.message)}render()};$('load').onclick=()=>{try{const raw=localStorage.getItem('republic-v1');if(!raw)return;const candidate=JSON.parse(raw);if(candidate.version!==1)throw Error('Unsupported save version');s=candidate;paused=true;render()}catch(e){log('Load failed: '+e.message);render()}};
+function loop(){if(!paused)tick();timer=setTimeout(loop,[1000,600,300,120,45][Number($('speed').value)-1])}render();loop();
+</script></html>
