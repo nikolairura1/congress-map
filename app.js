@@ -142,7 +142,27 @@ function affiliation(e,date){
  const year=e.start_year||e.year;
  return !year||year<=Number(date.slice(0,4));
 }
+// Use the same date-sensitive party classification as the normal map.
+let partySearchIndex=[];
+function termPartyNames(t){
+ const start=t.legal_start||t.start;
+ const dates=new Set([start,...(t.party_affiliations||[]).map(a=>a.start)]);
+ // Account for the atlas's historical Republican naming transitions.
+ for(const d of ["1825-03-04","1854-01-01"])if(start<=d&&d<t.end)dates.add(d);
+ return new Set([...dates].filter(d=>d&&start<=d&&d<t.end).map(d=>party(t,d)));
+}
+function buildPartySearchIndex(){
+ const index=new Map();
+ for(const m of members)for(const t of m.terms||[]){
+   for(const name of termPartyNames(t)){
+     if(!index.has(name))index.set(name,new Set());
+     index.get(name).add(m.id.bioguide);
+   }
+ }
+ partySearchIndex=[...index].map(([name,ids])=>({name,count:ids.size})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
+}
 function schoolMatch(x,date,allTime=false){
+ if(selectedEntry?.politicalParty){const name=selectedEntry.politicalParty;return allTime?(x.m.terms||[]).some(t=>t.type===chamber&&termPartyNames(t).has(name)):!!x.t&&(x.p||party(x.t,date))===name;}
  if(selectedEntry?.zodiac)return zodiac(x.m)?.[0]===selectedEntry.zodiac;
  if(selectedEntry?.gender)return x.m.bio?.gender===selectedEntry.gender;
  if(selectedEntry?.demographic){const row=people[x.m.id.bioguide];if(!row)return false;const groups=row.demographics||[];return selectedEntry.demographic==="White (estimated)"?groups.length===0:groups.some(g=>g.group===selectedEntry.demographic);}
@@ -234,6 +254,15 @@ function searchEntries(){
  if(!q)return [];
  const entries=[], used=new Set();
  const matches=terms=>terms.some(t=>searchNorm(t).includes(q));
+ const allParties=["party","parties","political party","political parties","party affiliation"].some(s=>searchNorm(s)===q);
+ const partySearchAliases={Democrat:["Democratic","Democratic Party","Democrats","DNC"],Republican:["Republican Party","Republicans","GOP"],"Democratic-Republican":["Jeffersonian Republican"],American:["Know Nothing"],Progressive:["Bull Moose"],Populist:["People's Party"],Independent:["Independents","Nonpartisan"]};
+ const partyHits=partySearchIndex.filter(({name})=>allParties||matches([name,name+" Party",...(partySearchAliases[name]||[]),...Object.keys(partyAliases).filter(k=>partyAliases[k]===name)]));
+ partyHits.sort((a,b)=>Number(searchNorm(b.name)===q)-Number(searchNorm(a.name)===q)||b.count-a.count||a.name.localeCompare(b.name));
+ for(const {name} of partyHits){
+   const portrait=partyPortrait(name), image=portrait?.image||suppliedPartyImage(name)||atlasPartyImage(name);
+   entries.push({politicalParty:name,label:name+" — political party",depth:0,logo:image?.src,partySVG:animalSVG(name)||atlasPartySVG(name),partyColor:colors[name]||"#988767"});
+ }
+
  const allZodiac=matches(["Zodiac signs","Astrology","Star signs"]);
  for(const [name,symbol] of zodiacSigns)if(allZodiac||matches([name]))entries.push({zodiac:name,label:name+" — zodiac",symbol,depth:0});
  {
@@ -330,6 +359,8 @@ function updateSchoolList(){
  for(const entry of rows){
    const btn=document.createElement("button");btn.type="button";btn.className="school-result";btn.style.paddingLeft=(12+entry.depth*22)+"px";
    if(entry.logo){const img=document.createElement("img");img.src=entry.logo;img.alt="";img.onerror=()=>{img.remove();if(entry.symbol)militaryIcon(btn,entry.symbol);};btn.append(img);}
+   if(!entry.logo&&entry.partySVG){const badge=document.createElement("span");badge.innerHTML=entry.partySVG;badge.style.cssText="display:inline-flex;width:25px;height:25px";if(badge.firstElementChild)badge.firstElementChild.style.cssText="width:25px;height:25px";btn.append(badge);}
+   else if(!entry.logo&&entry.politicalParty){const badge=document.createElement("span");badge.style.cssText="display:inline-block;width:14px;height:14px;background:"+entry.partyColor;btn.append(badge);}
    if(!entry.logo&&entry.symbol)militaryIcon(btn,entry.symbol);
    const text=document.createElement("span");text.textContent=entry.depth&&entry.subdivision?entry.subdivision:entry.label;btn.append(text);
    btn.onclick=()=>selectEntry(entry);el.append(btn);
@@ -345,7 +376,7 @@ Promise.all([json("data/education/members.json"),json("data/education/institutio
 json("data/education/people-members.json?v=backgrounds-2").then(data=>{people=data;peopleLoaded=true;if(!$("school-results").hidden)updateSchoolList();if(selectedEntry?.birthplace||selectedEntry?.demographic)draw();}).catch(e=>console.warn("Personal background unavailable",e));
 json("data/education/profession-members.json").then(data=>{professions=data;professionsLoaded=true;if(selectedEntry?.profession)draw();}).catch(e=>console.warn("Professional backgrounds unavailable",e));
 Promise.all([json("data/education/military-members.json"),json("data/education/military-statuses.json"),json("data/education/military-institutions.json")]).then(([m,s,i])=>{military=m;militaryStatuses=s;militaryIndex=i;if(selectedEntry?.military)draw();}).catch(()=>{});
-$("school-input").placeholder="Search institutions, professions, zodiac, ethnicity or birthplace";
+$("school-input").placeholder="Search institutions, parties, professions or backgrounds";
 function card(item){const {m,t,p:rawParty}=item;const p=canonicalParty(rawParty,$("date").value);const div=document.createElement("div");div.className="member";const id=m.id.bioguide;const img=document.createElement("img");img.loading="lazy";img.alt="";const portraitSources=["https://unitedstates.github.io/images/congress/225x275/"+id+".jpg","https://bioguide.congress.gov/bioguide/photo/"+id.charAt(0)+"/"+id+".jpg","https://historycms.house.gov/uploadedImages/People/Listing/"+id.charAt(0)+"/"+id+".jpg"];let portraitIndex=0;img.referrerPolicy="no-referrer";img.onerror=()=>{portraitIndex++;if(portraitIndex<portraitSources.length)img.src=portraitSources[portraitIndex];else img.remove();};img.src=portraitSources[0];div.append(img);const info=document.createElement("div");const a=document.createElement("a");a.href="https://bioguide.congress.gov/search/bio/"+encodeURIComponent(id);a.target="_blank";a.rel="noopener";a.textContent=full(m);info.append(a);const p1=document.createElement("p");const badge=document.createElement("span");const portrait=partyPortrait(p);const logo=suppliedPartyImage(p)||atlasPartyImage(p);if(portrait){const icon=portrait.image.cloneNode();icon.alt="";icon.style.cssText="width:26px;height:26px;object-fit:cover;border-radius:50%";badge.append(icon);if(portrait.cross){const cross=document.createElement("span");cross.textContent="×";cross.style.cssText="position:absolute;inset:0;color:#b33e38;font:bold 32px Georgia;line-height:24px;text-align:center";badge.append(cross);}icon.onerror=()=>{badge.replaceChildren();badge.style.background=colors[p]||"#988767";};}else if(atlasPartySVG(p)){badge.innerHTML=atlasPartySVG(p);badge.firstElementChild.style.cssText="width:24px;height:24px";}else if(logo){const icon=logo.cloneNode();icon.alt="";icon.style.cssText="width:26px;height:26px;object-fit:contain";badge.append(icon);}else if(partyAnimals[p])badge.innerHTML=animalSVG(p);else badge.textContent="";badge.title=(p===rawParty?p:rawParty+" — "+p)+(portrait?" — custom atlas portrait; source: "+portrait.source:suppliedPartyImage(p)?" — supplied historical emblem":logo?" — custom atlas identifier":"");badge.setAttribute("aria-hidden","true");badge.style.cssText=(portrait||logo||partyAnimals[p])?"display:inline-flex;position:relative;vertical-align:middle;margin-right:6px;width:24px;height:24px":"display:inline-block;width:10px;height:10px;margin-right:6px;background:"+(colors[p]||"#988767");p1.append(badge,document.createTextNode([p==="Historical Republican"?rawParty:p,t.state,chamber==="rep"?"District "+(t.district===0?"At-large":t.district):"Senate"].join(" · ")));info.append(p1);const p2=document.createElement("p");p2.textContent=(t.legal_start||t.start)+" – "+t.end+(t.legal_start_inferred?" (term start inferred; service recorded from "+t.start+")":"");info.append(p2);if(t.reference_source){const src=document.createElement("a");src.href=t.reference_source;src.textContent="Official Senate historical service record";src.target="_blank";src.rel="noopener";info.append(src);}renderPeople(info,m,t);renderEducation(info,id,$("date").value);renderProfessions(info,id,$("date").value);renderMilitary(info,id,$("date").value);div.append(info);return div;}
 // House Radio-Television Gallery, updated 2026-11-30; sworn-in dates are
 // documented endpoints, not independently determined legal term dates.
@@ -386,7 +417,7 @@ $("date").max=today();$("date").value=today();
  panel.addEventListener("keydown",e=>{if(e.key==="Escape"){close();button.focus();}});
 })();
 $("date").onchange=()=>{if($("date").value)draw();};$("slider").oninput=()=>setDate(representativeDate(Number($("slider").value)));$("prev").onclick=()=>setDate(representativeDate(Math.max(1,congress($("date").value)-1)));$("next").onclick=()=>setDate(representativeDate(Math.min(congress(today()),congress($("date").value)+1)));$("today").onclick=()=>setDate(today());for(const [id,t] of [["house","rep"],["senate","sen"]])$(id).onclick=()=>{chamber=t;$("house").setAttribute("aria-pressed",String(t==="rep"));$("senate").setAttribute("aria-pressed",String(t==="sen"));draw();};
-Promise.all(["legislators-current.json","legislators-historical.json","membership-audit.json"].map(x=>json(base+x)).concat([json(base+"senate-reference.json").catch(()=>({}))])).then(([current,historical,audit,reference])=>{senateReference=reference;historicalOpenings=audit.historical_house_openings||{};const all=[current,historical];const merged=new Map();for(const m of all.flat()){const id=m.id.bioguide;if(!merged.has(id)){merged.set(id,m);continue;}const old=merged.get(id);const terms=new Map([...old.terms,...m.terms].map(t=>[[t.type,t.state,t.district,t.start,t.end].join(":"),t]));merged.set(id,{...m,terms:[...terms.values()]});}members=[...merged.values()];const partyAudit=new Map();for(const m of members)for(const t of m.terms||[]){for(const a of [{party:t.party,start:t.start},...(t.party_affiliations||[])]){if(!a.party)continue;const key=canonicalParty(a.party,a.start),id=a.party+" → "+key;let row=partyAudit.get(id);if(!row){row={raw:a.party,canonical:key,first:a.start,last:a.start,members:new Set()};partyAudit.set(id,row);}row.members.add(m.id.bioguide);if(a.start<row.first)row.first=a.start;if(a.start>row.last)row.last=a.start;}}window.partyIconAudit=[...partyAudit.values()].map(r=>({...r,members:r.members.size,icon:!!(partyAnimals[r.canonical]||suppliedPartyImage(r.canonical)||atlasPartySVG(r.canonical)||portraitPartyMap[r.canonical])})).sort((a,b)=>Number(a.icon)-Number(b.icon)||b.members-a.members);console.table(window.partyIconAudit);$("slider").max=congress(today());draw();}).catch(e=>{$("status").textContent="Unable to retrieve congressional membership: "+e.message;});
+Promise.all(["legislators-current.json","legislators-historical.json","membership-audit.json"].map(x=>json(base+x)).concat([json(base+"senate-reference.json").catch(()=>({}))])).then(([current,historical,audit,reference])=>{senateReference=reference;historicalOpenings=audit.historical_house_openings||{};const all=[current,historical];const merged=new Map();for(const m of all.flat()){const id=m.id.bioguide;if(!merged.has(id)){merged.set(id,m);continue;}const old=merged.get(id);const terms=new Map([...old.terms,...m.terms].map(t=>[[t.type,t.state,t.district,t.start,t.end].join(":"),t]));merged.set(id,{...m,terms:[...terms.values()]});}members=[...merged.values()];buildPartySearchIndex();if(!$("school-results").hidden)updateSchoolList();const partyAudit=new Map();for(const m of members)for(const t of m.terms||[]){for(const a of [{party:t.party,start:t.start},...(t.party_affiliations||[])]){if(!a.party)continue;const key=canonicalParty(a.party,a.start),id=a.party+" → "+key;let row=partyAudit.get(id);if(!row){row={raw:a.party,canonical:key,first:a.start,last:a.start,members:new Set()};partyAudit.set(id,row);}row.members.add(m.id.bioguide);if(a.start<row.first)row.first=a.start;if(a.start>row.last)row.last=a.start;}}window.partyIconAudit=[...partyAudit.values()].map(r=>({...r,members:r.members.size,icon:!!(partyAnimals[r.canonical]||suppliedPartyImage(r.canonical)||atlasPartySVG(r.canonical)||portraitPartyMap[r.canonical])})).sort((a,b)=>Number(a.icon)-Number(b.icon)||b.members-a.members);console.table(window.partyIconAudit);$("slider").max=congress(today());draw();}).catch(e=>{$("status").textContent="Unable to retrieve congressional membership: "+e.message;});
 
 
 // GIF export: optional panel, fixed viewport, shared map classification.
